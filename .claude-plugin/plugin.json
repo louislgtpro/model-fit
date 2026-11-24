@@ -1,7 +1,7 @@
 {
   "name": "model-fit",
-  "version": "0.1.0",
-  "description": "Avant chaque demande: estime sa difficulté et dit si le modèle et l'effort choisis sont cohérents (ou gaspillent tes limites).",
+  "version": "0.2.0",
+  "description": "Avant chaque demande: estime sa difficulté et dit si le modèle et l'effort choisis sont cohérents (ou gaspillent tes limites). Apprend de toutes tes sessions.",
   "author": { "name": "Louis" },
   "license": "MIT",
   "homepage": "https://github.com/louislgtpro/model-fit",

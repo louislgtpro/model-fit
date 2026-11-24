@@ -1,9 +1,10 @@
 import { expect, test } from 'claude-code/testing'
 
-test('un tour complet: verdict avant la 1re requête, apprentissage à la fin', async ($, on) => {
-  const mem: Record<string, unknown> = {} // le store du mod, lisible par le test
+test('deux tours: verdict avant la 1re requête, apprentissage, puis reprise qui corrige le tour d’avant', async ($, on) => {
+  const mem: Record<string, unknown> = { past: [] } // le store du mod, lisible par le test; import déjà fait
   on('store.get', (_, e) => ({ value: mem[e.key] }))
   on('store.set', (_, e) => ((mem[e.key] = e.value), { value: undefined }))
+  on('clock.now', () => ({ value: 1_700_000_000_000 }))
   on('command.register', () => ({ value: { command: 'fit' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('prompt.submit', (_, e) => ({ text: e.text }))
@@ -16,26 +17,40 @@ test('un tour complet: verdict avant la 1re requête, apprentissage à la fin', 
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
-  const text = 'renomme foo en bar dans utils.ts'
-  await $.prompt.submit({ text } as never)
-  await $.turn.start({ text, turnId: 't1' })
-  for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'claude-opus-5-5', effort: 'xhigh', messageCount: 1 })) void _
-  await $.turn.complete({ turnId: 't1', answer: 'fait', durationMs: 900, isAborted: false, reason: 'answer' } as never)
+  const run = async (turnId: string, text: string) => {
+    await $.prompt.submit({ text } as never)
+    await $.turn.start({ text, turnId })
+    for await (const _ of $.turn.step({ turnId, index: 0, model: 'claude-opus-5-5', effort: 'xhigh', messageCount: 1 })) void _
+    await $.turn.complete({ turnId, answer: 'fait', durationMs: 900, isAborted: false, reason: 'answer' } as never)
+  }
+  const band = () =>
+    $.ui.mount({
+      plugin: 'model-fit',
+      component: 'AbovePrompt',
+      surface: 'terminal',
+      props: { hasSurvey: false, isCollapsed: false, isWorking: false },
+    } as never)
 
-  const ui = await $.ui.mount({
-    plugin: 'model-fit',
-    component: 'AbovePrompt',
-    surface: 'terminal',
-    props: { hasSurvey: false, isCollapsed: false, isWorking: false },
-  } as never)
-
+  await run('t1', 'renomme foo en bar dans utils.ts')
+  let ui = await band()
   // renommer une variable (difficulté ~8) sous Opus xhigh: Haiku · low suffit
   expect((await ui.find({ type: 'Text', text: /trop élevé/ }))?.text).toContain('Haiku · low')
   expect((await ui.find({ type: 'Text', text: /Opus 5\.5/ }))?.text).toBe('Opus 5.5 · xhigh')
   await ui.unmount()
 
-  // 1 tour sans outil appris: difficulté observée faible
-  const history = mem.history as { o: number }[]
-  expect(history.length).toBe(1)
-  expect(history[0]?.o).toBeLessThan(6)
+  // 1 tour réussi, 1 requête: difficulté retenue = l'estimation, volume = 1
+  const history = () => mem.history as { id: string; o: number; s: number }[]
+  expect(history().length).toBe(1)
+  expect(history()[0]?.id).toBe('t1')
+  expect(history()[0]?.s).toBe(1)
+  expect(history()[0]?.o).toBeLessThan(15)
+
+  await run('t2', 'toujours pas, il reste des foo')
+  // la reprise relève le tour t1 de 20 points, n'est pas apprise elle-même, et part de ce niveau
+  expect(history().length).toBe(1)
+  expect(history()[0]?.o).toBeGreaterThan(25)
+  ui = await band()
+  const d = Number(/difficulté (\d+)/.exec((await ui.find({ type: 'Text', text: /difficulté/ }))?.text ?? '')?.[1])
+  expect(d).toBeGreaterThan(25)
+  await ui.unmount()
 })
