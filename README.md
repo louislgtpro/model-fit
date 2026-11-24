@@ -1,104 +1,102 @@
 # model-fit
 
-Un mod pour Claude Code qui, avant chaque demande, estime sa difficulté et te dit si le modèle et l'effort sélectionnés lui conviennent. S'ils sont trop élevés, tu brûles tes limites pour rien; s'ils sont trop faibles, tu risques une réponse bâclée et des allers-retours.
+A Claude Code mod that checks, before each prompt, whether the model and effort you have selected fit the request. It estimates how hard the request is and tells you when your setting is too high (you burn usage limits for nothing) or too low (you risk a weak answer and extra back-and-forth).
 
-> **In short (EN):** before each prompt, model-fit scores how hard the request is (0–100) and tells you whether your current model × effort is overkill (wasting your usage limits) or too weak, with the cheapest setting that should do. It learns from all your past Claude Code sessions, across projects, keeping two measures apart: difficulty (did you have to come back with "still broken"?) picks the model, while volume (how many requests the turn took) only sizes the savings. UI text is in French.
+## What you see
 
-## Ce que tu vois
-
-Une ligne au-dessus du prompt, mise à jour juste avant que Claude commence à répondre:
+A line above the prompt, updated just before Claude starts answering:
 
 ```
-Opus 5.5 · xhigh   difficulté 8/100 (très simple)   ▼ trop élevé → Haiku · low (≈ −99 % de limites)
-Sonnet 5.5 · medium  difficulté 41/100 (moyenne)    ✓ cohérent
-Haiku 5.5 · low    difficulté 70/100 (complexe)     ▲ insuffisant → Opus · medium
+Opus 5.5 · xhigh   difficulty 8/100 (very simple)   ▼ too high → Haiku · low (≈ −99 % of limits)
+Sonnet 5.5 · medium  difficulty 41/100 (moderate)   ✓ consistent
+Haiku 5.5 · low    difficulty 70/100 (complex)      ▲ too low → Opus · medium
 ```
 
-- En cas de verdict « trop élevé » ou « insuffisant », une notification s'affiche aussi.
-- `/fit` détaille la dernière analyse: signaux repérés, volume attendu, verdict, nombre de demandes apprises.
-- `/fit off` coupe le mode, `/fit on` le remet.
-- `/fit learn` refait l'apprentissage sur tes anciennes sessions (il a lieu tout seul au premier lancement).
+- When the verdict is "too high" or "too low", a notification also appears.
+- `/fit` shows details of the last analysis: detected signals, expected volume, verdict, and how many requests have been learned.
+- `/fit off` turns the mod off, `/fit on` turns it back on.
+- `/fit learn` replays the learning step over your past sessions. It also runs automatically on first start.
 
-Le mod ne change jamais le modèle ni l'effort à ta place: il te dit quoi choisir, tu ajustes avec `/model` et `/effort`.
+The mod never changes your model or effort for you. It tells you what to pick, and you adjust with `/model` and `/effort`.
 
 ## Installation
 
-Dans une session Claude Code ouverte dans un terminal:
+In a Claude Code session opened in a terminal:
 
 ```
 /plugin install model-fit --marketplace louislgtpro/model-fit
 ```
 
-Réponds `y` pour ajouter le marketplace, puis choisis une portée (la portée utilisateur, proposée en premier, active le mod dans toutes tes sessions).
+Answer `y` to add the marketplace, then choose a scope. The user scope, offered first, enables the mod in all your sessions.
 
-Depuis un shell:
+From a shell:
 
 ```
 claude plugin install model-fit --marketplace louislgtpro/model-fit
 ```
 
-Dans l'application de bureau, où `/plugin` ne fonctionne pas: clique sur + à côté du champ de saisie, puis Plugins, Add marketplace avec `louislgtpro/model-fit`, puis Add plugin.
+In the desktop app, where `/plugin` does not work: click + next to the input field, then Plugins, then Add marketplace with `louislgtpro/model-fit`, then Add plugin.
 
-Tant que le dépôt est privé, l'installation ne marche que pour les personnes qui ont accès au dépôt sur GitHub et dont la machine a déjà un identifiant git pour github.com (une clé SSH, ou `gh auth login` puis `gh auth setup-git`): l'installation n'en demande jamais.
+While the repository is private, installation only works for people who have access to the repository on GitHub and whose machine already has git credentials for github.com (an SSH key, or `gh auth login` followed by `gh auth setup-git`). Installation never asks for them.
 
-## Comment il décide
+## How it decides
 
-1. **Difficulté (0 à 100).** Des règles lisent ta demande, en français comme en anglais: construction ou ajout de fonctionnalité, refonte, débogage, sécurité, performance, portée large, exhaustivité, rigueur demandée, listes, fichiers cités, code collé, longueur. D'autres signaux font baisser le score: renommage, traduction, message de commit, simple question, « juste », « rapidement ». Une courte validation (« ok », « vas-y », « Oui, M3 ») vaut au moins 80 % de la difficulté du tour précédent: ces quelques mots ne disent pas la taille du travail qu'ils lancent.
-2. **Apprentissage, sur deux mesures séparées.** Le nombre de requêtes d'un tour mesure son volume, pas le niveau de raisonnement qu'il demande. Une tâche longue mais mécanique ne doit donc jamais pousser vers un modèle plus fort.
-   - **Difficulté, d'après l'issue du tour.** Si ta demande suivante le reprend (« toujours pas », « c'est faux », « même erreur », « J'ai une erreur… », « Réessayez », « Non, … »), la difficulté retenue passe au-dessus de la puissance du réglage utilisé, de 20 points au plus. La reprise elle-même est estimée au moins à ce niveau. Sinon, la difficulté retenue revient à mi-chemin des règles, sans dépasser la puissance du réglage qui a suffi.
-   - **Volume, d'après le nombre de requêtes modèle du tour** (les allers-retours d'outils). Il ne sert qu'à chiffrer l'économie.
-   - Sur ces données, le mod corrige le biais moyen des règles pour toi. Les demandes ressemblantes (mots en commun) pèsent jusqu'à 70 % de la difficulté comme du volume.
-   - Au premier lancement, le mod rejoue toutes tes anciennes sessions Claude Code, tous projets confondus, à partir des transcripts locaux. Les modèle, effort et requêtes de chaque tour y sont notés. Ensuite, il apprend de chaque tour en direct, dans tous tes projets, nouveaux compris.
-3. **Réglage le moins cher qui suffit.** Parmi les 20 combinaisons modèle × effort, le mod garde la moins coûteuse dont la puissance dépasse la difficulté d'une marge de 8 points.
+1. **Difficulty (0 to 100).** Rules read your request, in French and in English: building or adding a feature, refactoring, debugging, security, performance, broad scope, thoroughness, requested rigour, lists, cited files, pasted code, length. Other signals lower the score: renaming, translation, commit messages, a simple question, words like "just" or "quickly". A short approval ("ok", "go ahead", "Yes, M3") is worth at least 80 % of the previous turn's difficulty, because those few words do not describe the size of the work they trigger.
+2. **Learning, on two separate measures.** The number of model requests in a turn measures its volume, not the reasoning it needs. A long but mechanical task should therefore never push you toward a stronger model.
+   - **Difficulty, from the outcome of the turn.** If your next message comes back to the turn (for example "still broken", "that's wrong", "same error", "I get an error…", "try again", "No, …"), the retained difficulty rises above the power of the setting that was used, by at most 20 points. The follow-up itself is estimated at least at that level. Otherwise, the retained difficulty moves back toward the rule-based estimate, without exceeding the power of the setting that was enough.
+   - **Volume, from the number of model requests in the turn** (tool round-trips). It is only used to size the savings.
+   - From this data, the mod corrects the average bias of the rules for you. Similar requests (shared words) weigh up to 70 % of both the difficulty and the volume estimate.
+   - On first start, the mod replays all your past Claude Code sessions, across every project, from the local transcripts. The model, effort and request count of each turn are read from them. After that, it learns from every turn as it happens, in all your projects, including new ones.
+3. **Cheapest setting that is enough.** Among the 20 model × effort combinations, the mod keeps the cheapest one whose power exceeds the difficulty by a margin of 8 points.
 4. **Verdict.**
-   - « Insuffisant » quand la puissance du réglage actuel passe 5 points sous la difficulté.
-   - « Trop élevé » quand il coûte au moins 2 fois plus que le réglage suffisant et que l'économie, multipliée par le volume attendu, dépasse une demi-demande moyenne. Pas d'alerte pour des broutilles, mais une tâche facile et longue en déclenche une.
-   - Sinon, « cohérent ».
+   - "Too low" when the power of your current setting falls 5 points below the difficulty.
+   - "Too high" when it costs at least twice as much as the sufficient setting and the savings, multiplied by the expected volume, exceed half an average request. No alert for trivial gains, but an easy and long task can trigger one.
+   - Otherwise, "consistent".
 
-Les tables de départ, en tête de [`hooks/fit.ts`](hooks/fit.ts):
+The starting tables sit at the top of [`hooks/fit.ts`](hooks/fit.ts):
 
 | | Haiku | Sonnet | Opus | Fable |
 |---|---|---|---|---|
-| Puissance à effort medium | 30 | 60 | 78 | 92 |
-| Coût par jeton (Sonnet = 1) | 0,05 | 1 | 2 | 4 |
+| Power at effort medium | 30 | 60 | 78 | 92 |
+| Cost per token (Sonnet = 1) | 0.05 | 1 | 2 | 4 |
 
 | Effort | low | medium | high | xhigh | max |
 |---|---|---|---|---|---|
-| Bonus de puissance | −8 | 0 | +4 | +6 | +7 |
-| Jetons dépensés (high = 1) | 0,5 | 0,75 | 1 | 1,5 | 2,5 |
+| Power bonus | −8 | 0 | +4 | +6 | +7 |
+| Tokens spent (high = 1) | 0.5 | 0.75 | 1 | 1.5 | 2.5 |
 
-Les coûts suivent les prix de l'API (Haiku 5.5 à 0,10 $, Sonnet 5.5 à 2 $, Opus 5.5 à 4 $, Fable 5.2 à 8 $ par million de jetons en entrée). Puissances et dépense par effort sont des estimations de départ, à ajuster dans ce fichier.
+Costs follow API list prices (Haiku 5.5 at $0.10, Sonnet 5.5 at $2, Opus 5.5 at $4, Fable 5.2 at $8 per million input tokens). Power values and per-effort spend are starting estimates, meant to be tuned in this file.
 
-## Données et confidentialité
+## Data and privacy
 
-- Tout reste sur ta machine: le mod ne fait aucun appel réseau ni aucun appel à un modèle.
-- Au premier lancement, et à chaque `/fit learn`, il lit en arrière-plan les transcripts de tes sessions, dans le dossier `projects` de la configuration de Claude Code. Il n'en décode que tes demandes et les en-têtes des réponses (modèle, effort), jamais les résultats d'outils.
-- Par demande, il garde au plus 24 mots-clés (mots de 4 lettres ou plus, hors mots courants), trois nombres et l'identifiant du tour, jamais le texte complet. Il conserve au plus 2000 demandes reprises des anciennes sessions et 2000 apprises depuis.
-- Ces données sont dans le stockage propre au mod, un fichier JSON du dossier de configuration de Claude Code. Désinstaller le mod arrête la collecte; `/fit off` suspend l'analyse et l'apprentissage en direct.
+- Everything stays on your machine. The mod makes no network calls and no model calls.
+- On first start, and on each `/fit learn`, it reads your session transcripts in the background, from the `projects` folder of the Claude Code configuration directory. It only decodes your requests and the headers of the responses (model, effort), never tool results.
+- Per request, it keeps at most 24 keywords (words of 4 letters or more, excluding common words), three numbers, and the turn identifier. It never keeps the full text. It keeps at most 2,000 requests recovered from past sessions and 2,000 learned since.
+- The data lives in the mod's own storage, a JSON file in the Claude Code configuration directory. Uninstalling the mod stops collection; `/fit off` suspends the analysis and live learning.
 
-## Limites connues
+## Known limits
 
-- Ton abonnement ne décompte pas forcément tes limites au prorata des prix de l'API: le pourcentage économisé est un ordre de grandeur.
-- Une réponse ratée n'est repérée que si tu la reprends dans ta demande suivante avec des mots comme « toujours pas », « c'est faux » ou « J'ai une erreur ». Une reprise peut aussi venir d'une demande mal comprise plutôt que d'un modèle trop faible: le mod la compte quand même comme un échec, d'où une hausse plafonnée à 20 points.
-- Un tour réussi ne prouve pas qu'un réglage moins cher aurait suffi. Sans échec, la difficulté retenue revient donc vers les règles, au lieu de descendre plus bas.
-- Les lignes qui commencent par `/` (commandes, skills) ne sont pas analysées.
-- Après un `/model` ou un `/effort`, la ligne affichée reste l'ancienne jusqu'à ta demande suivante.
+- Your subscription does not necessarily count usage in proportion to API prices, so the percentage of savings is an order of magnitude, not an exact figure.
+- A failed answer is only detected if you come back to it in your next message with words such as "still broken", "that's wrong" or "I get an error". A follow-up can also come from a misunderstood request rather than from a model that is too weak. The mod still counts it as a failure, hence the 20-point cap on the increase.
+- A successful turn does not prove that a cheaper setting would have been enough. Without a failure, the retained difficulty therefore moves back toward the rules instead of dropping lower.
+- Lines starting with `/` (commands, skills) are not analysed.
+- After a `/model` or `/effort` change, the displayed line keeps the old setting until your next prompt.
 
-## Développement
+## Development
 
 ```
 claude plugin validate .
 claude plugin test .
 ```
 
-- `hooks/fit.ts`: le calcul, sans dépendance au moteur.
-- `hooks/learn.ts`: la lecture des transcripts et le rejeu des anciennes sessions.
-- `hooks/register.tsx`: le branchement sur Claude Code (analyse au début du tour, apprentissage à la fin, import en arrière-plan, ligne au-dessus du prompt, `/fit`).
-- `types/index.d.ts`: les types partagés et le contrat d'état du mod.
-- `hooks/*.test.ts(x)`: tests du calcul, de l'import et de deux tours simulés (dont une reprise).
+- `hooks/fit.ts`: the calculation, with no dependency on the engine.
+- `hooks/learn.ts`: reading transcripts and replaying past sessions.
+- `hooks/register.tsx`: the wiring into Claude Code (analysis at the start of a turn, learning at the end, background import, the line above the prompt, `/fit`).
+- `types/index.d.ts`: shared types and the mod's state contract.
+- `hooks/*.test.ts(x)`: tests for the calculation, the import, and two simulated turns (including a follow-up).
 
-Testé avec Claude Code 2.1.330.
+Tested with Claude Code 2.1.330.
 
-## Licence
+## License
 
 [MIT](LICENSE)
