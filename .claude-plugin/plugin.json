@@ -1,0 +1,11 @@
+{
+  "name": "model-fit",
+  "version": "0.1.0",
+  "description": "Avant chaque demande: estime sa difficulté et dit si le modèle et l'effort choisis sont cohérents (ou gaspillent tes limites).",
+  "author": { "name": "Louis" },
+  "license": "MIT",
+  "homepage": "https://github.com/louislgtpro/model-fit",
+  "repository": "https://github.com/louislgtpro/model-fit",
+  "keywords": ["model", "effort", "usage", "limits", "cost"],
+  "types": "./types/index.d.ts"
+}

@@ -1,0 +1,12 @@
+{
+  "name": "model-fit",
+  "owner": { "name": "Louis" },
+  "metadata": { "description": "model-fit: vérifie, avant chaque demande, que le modèle et l'effort de Claude Code sont adaptés." },
+  "plugins": [
+    {
+      "name": "model-fit",
+      "source": "./",
+      "description": "Avant chaque demande: difficulté estimée, et verdict sur la cohérence du modèle et de l'effort (trop élevé pour tes limites, ou insuffisant)."
+    }
+  ]
+}
