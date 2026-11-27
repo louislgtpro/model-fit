@@ -3,25 +3,35 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Fit, Sample } from '../types'
 import type { Prev } from './fit'
-import { cap1, estimate, isRetry, judge, labelOf, levelOf, nameOf, outcome, powerOf, tierOf, upgrade } from './fit'
+import { cap1, estimate, isRetry, isThin, judge, labelOf, levelOf, nameOf, outcome, powerOf, taste, tierOf, upgrade } from './fit'
 import type { Past } from './learn'
 import { reader, train, wanted } from './learn'
 
 const last = atom({ plugin: 'model-fit', key: 'last' } as const, null)
 
-// Le store du mod est global: 'past' vient de tes sessions d'avant 'since' (l'import), 'history' de tout ce qui a suivi.
-const HISTORY = 2000 // demandes gardées dans chacune des deux listes
-const CHUNK = 4 << 20 // le plus qu'une lecture de fichier rend
+// The mod's store is global: 'past' comes from sessions before 'since' (the import), 'history' from everything after.
+const HISTORY = 2000 // requests kept in each of the two lists
+const CHUNK = 4 << 20 // the most one file read returns
+const RULES = 3 // bump when the rules change: the import is redone with them
 const GREEN = '#4ade80'
 const AMBER = '#fbbf24'
 const RED = '#f87171'
 
-/** Le tour précédent, et l'échantillon à corriger si ta demande suivante le reprend. */
+/** The previous turn, and the sample to correct if the next prompt comes back to it. */
 type Last = Prev & { id: string }
 type Turn = { text: string; steps: number; power?: number; parent?: string; estimated?: ReturnType<typeof estimate> }
 
 const verdictText = (f: Fit) =>
-  f.kind === 'ok' ? '✓ cohérent' : f.kind === 'over' ? `▼ trop élevé → ${f.best} (≈ −${f.saving} % de limites)` : `▲ insuffisant → ${f.best}`
+  f.kind === 'ok'
+    ? '✓ consistent'
+    : f.kind === 'over'
+      ? `▼ too high → ${f.best} (≈ −${f.saving} % of limits)`
+      : f.kind === 'thin'
+        ? `▲ less polished result → ${f.best}`
+        : `▲ too low → ${f.best}`
+
+const keenOf = (q: number) => (q < 0.2 ? '' : q < 0.5 ? 'moderate quality demand' : q < 0.8 ? 'high quality demand' : 'very high quality demand')
+const TOAST = { over: 'Model/effort too high', under: 'Model/effort too low', thin: 'A stronger setting would give a more polished result' }
 
 async function loadHistory($: EngineInterface) {
   return (((await $.store.get('history')) ?? []) as Parameters<typeof upgrade>[0][]).map(upgrade)
@@ -31,11 +41,11 @@ async function loadAll($: EngineInterface) {
   return [...(((await $.store.get('past')) ?? []) as Sample[]), ...(await loadHistory($))]
 }
 
-// Un transcript peut peser des centaines de Mo: on le lit par tranches et on ne garde que les lignes utiles.
+// A transcript can weigh hundreds of MB: it is read in slices and only the useful lines are kept.
 async function eachLine($: EngineInterface, path: string, size: number, on: (line: string) => void) {
   const enc = new TextEncoder()
   let pos = 0
-  let skipping = false // au milieu d'une ligne de plus de 4 Mio (jamais une demande ni une réponse)
+  let skipping = false // inside a line longer than 4 MiB (never a prompt or a response)
   while (pos < size) {
     if (skipping) {
       const { base64 } = await $.fs.read(path, { as: 'bytes', offset: pos, length: CHUNK })
@@ -54,15 +64,15 @@ async function eachLine($: EngineInterface, path: string, size: number, on: (lin
     }
     for (const line of text.slice(0, end).split('\n')) if (wanted(line)) on(line)
     if (isLast) break
-    pos += enc.encode(text.slice(0, end + 1)).length // en octets; la tranche suivante repart d'un début de ligne
+    pos += enc.encode(text.slice(0, end + 1)).length // in bytes; the next slice starts at the beginning of a line
   }
 }
 
-/** Apprend de toutes tes sessions d'avant 'since', tous projets confondus. Tourne en arrière-plan. */
+/** Learns from every session before 'since', across all projects. Runs in the background. */
 async function learnPast($: EngineInterface) {
   try {
     const { transcriptPath } = await $.session.info()
-    const root = transcriptPath.replace(/[\\/][^\\/]+[\\/][^\\/]+$/, '') // …/projects/<projet>/<session>.jsonl
+    const root = transcriptPath.replace(/[\\/][^\\/]+[\\/][^\\/]+$/, '') // …/projects/<project>/<session>.jsonl
     if (!root || root === transcriptPath) return
 
     let since = (await $.store.get('since')) as number | undefined
@@ -80,40 +90,42 @@ async function learnPast($: EngineInterface) {
     const before = since
     const past = train(turns.filter(t => t.at < before)).slice(-HISTORY)
     await $.store.set('past', past)
-    // les échantillons de la 0.1 (sans id) venaient de tours que l'import vient de reprendre
+    await $.store.set('rules', RULES)
+    // samples from 0.1 (no id) came from turns the import has just replayed
     await $.store.set('history', (await loadHistory($)).filter(x => x.id))
-    $.ui.toast(`model-fit a appris de ${past.length} demandes passées, sur ${sessions} sessions.`)
+    $.ui.toast(`model-fit learned from ${past.length} past requests across ${sessions} sessions.`)
   } catch (err) {
     $.ui.log(`model-fit: import: ${String(err)}`, { to: 'debug' })
   }
 }
 
-// Analyse avant la 1re requête du tour: c'est là que le modèle et l'effort réellement envoyés sont connus.
+// Analysis before the first request of the turn: that is when the model and effort actually sent are known.
 async function analyse($: EngineInterface, t: Turn, model: string, effort: unknown, prev: Last | null) {
   try {
     const text = t.text.trim()
     const tier = tierOf(model)
     if (!tier || !text || text.startsWith('/') || (await $.store.get('enabled')) === false) return
 
-    if (prev && isRetry(text)) {
-      // le tour repris a raté: sa difficulté retenue monte
+    // the previous turn failed (its retained difficulty rises) or its result was too thin (its quality demand rises)
+    const fix = prev && (isRetry(text) ? { o: prev.fail } : isThin(text) ? { q: prev.rich } : null)
+    if (prev && fix) {
       const history = await loadHistory($)
-      if (history.some(x => x.id === prev.id)) await $.store.set('history', history.map(x => (x.id === prev.id ? { ...x, o: prev.fail } : x)))
+      if (history.some(x => x.id === prev.id)) await $.store.set('history', history.map(x => (x.id === prev.id ? { ...x, ...fix } : x)))
     }
 
     const est = estimate(text, await loadAll($), prev)
     const level = levelOf(effort)
-    const v = judge(tier, level, est.d, est.vol)
+    const v = judge(tier, level, est.d, est.vol, est.q)
     const best = `${cap1(v.best.tier)} · ${v.best.effort}`
-    const fit: Fit = { model: nameOf(model), effort: level, d: est.d, vol: est.vol, kind: v.kind, best, saving: v.saving, reasons: est.reasons }
+    const fit: Fit = { model: nameOf(model), effort: level, d: est.d, vol: est.vol, q: est.q, kind: v.kind, best, saving: v.saving, reasons: est.reasons }
 
     t.estimated = est
     t.power = powerOf(tier, level)
     t.parent = prev?.id
     await update($, last, () => fit)
-    if (v.kind !== 'ok') $.ui.toast(`${v.kind === 'over' ? 'Modèle/effort trop élevés' : 'Modèle/effort insuffisants'} pour cette demande (difficulté ${est.d}/100): ${verdictText(fit)}`)
+    if (v.kind !== 'ok') $.ui.toast(`${TOAST[v.kind]} for this request (difficulty ${est.d}/100${est.q >= 0.2 ? `, ${keenOf(est.q)}` : ''}): ${verdictText(fit)}`)
   } catch (err) {
-    $.ui.log(`model-fit: ${String(err)}`, { to: 'debug' }) // l'analyse ne doit jamais gêner la demande
+    $.ui.log(`model-fit: ${String(err)}`, { to: 'debug' }) // the analysis must never get in the way of the request
   }
 }
 
@@ -122,25 +134,25 @@ async function describe($: EngineInterface) {
   const past = ((await $.store.get('past')) ?? []) as Sample[]
   const history = await loadHistory($)
   const { value: f } = await $.state.get({ plugin: 'model-fit', key: 'last' } as const)
-  const head = `Mode fit ${isOn ? 'actif' : 'désactivé'}: ${past.length + history.length} demandes apprises (${past.length} reprises de tes anciennes sessions, ${history.length} depuis).`
-  if (!f) return `${head} Pas encore d'analyse dans cette session.`
+  const head = `model-fit is ${isOn ? 'on' : 'off'}: ${past.length + history.length} requests learned (${past.length} recovered from past sessions, ${history.length} since).`
+  if (!f) return `${head} No analysis yet in this session.`
   return [
     head,
-    `Dernière demande: ${f.model} · ${f.effort ?? 'auto'}, difficulté ${f.d}/100 (${labelOf(f.d)})${f.vol ? `, volume attendu ${String(f.vol).replace('.', ',')} fois une demande moyenne` : ''}.`,
+    `Last request: ${f.model} · ${f.effort ?? 'auto'}, difficulty ${f.d}/100 (${labelOf(f.d)})${f.q >= 0.2 ? `, ${keenOf(f.q)} (${Math.round(f.q * 100)} %)` : ''}${f.vol ? `, expected volume ${f.vol}× an average request` : ''}.`,
     `Verdict: ${verdictText(f)}`,
-    `Signaux: ${f.reasons.length ? f.reasons.join(', ') : 'aucun'}.`,
+    `Signals: ${f.reasons.length ? f.reasons.join(', ') : 'none'}.`,
   ].join('\n')
 }
 
 export const register: Register = on => {
-  let typed: string | null = null // ce que tu as tapé, avant qu'une commande ou un skill soit développé
+  let typed: string | null = null // what the user typed, before a command or a skill is expanded
   let turn: Turn | null = null
   let prev: Last | null = null
 
   on('session.start', async ($, e, next) => {
-    await $.command.register({ name: 'fit', description: 'Détail de la dernière analyse modèle/effort; /fit on, /fit off, /fit learn' })
-    // 1re fois: apprendre de tes anciennes sessions, sans retarder ta première demande
-    if ((await $.store.get('past')) === undefined) $.clock.after(1000, () => void learnPast($))
+    await $.command.register({ name: 'fit', description: 'Details of the last model/effort analysis; /fit on, /fit off, /fit learn' })
+    // first run, or rules changed: learn from past sessions without delaying the first prompt
+    if ((await $.store.get('rules')) !== RULES) $.clock.after(1000, () => void learnPast($))
     return next(e)
   })
 
@@ -162,29 +174,31 @@ export const register: Register = on => {
       turn.steps = e.index + 1
       if (e.index === 0) {
         const p = prev
-        prev = null // seul le tour qui suit immédiatement peut reprendre celui-ci
+        prev = null // only the turn that follows immediately can come back to this one
         await analyse($, turn, e.model, e.effort, p)
       }
     }
     return yield* next(e)
   })
 
-  // Deux mesures séparées: l'issue du tour (difficulté, corrigée plus tard s'il est repris) et son volume (requêtes).
+  // Three separate measures: the outcome of the turn (difficulty, corrected later if it is retried), the quality
+  // demand (the setting used, corrected if the result is judged too thin) and the volume (requests).
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined && turn) {
       const t = turn
       turn = null
       if (t.estimated && t.power != null && e.reason === 'answer') {
-        const { d, h, words } = t.estimated
+        const { d, h, q, rules, words } = t.estimated
+        const power = t.power
         const learned = words.length >= 2
-        // « ok » ou une reprise ne sont pas appris: une reprise suivante corrige la demande qui décrivait la tâche
-        prev = { id: learned ? e.turnId : (t.parent ?? e.turnId), d, fail: outcome(h, d, t.power, true) }
+        // an approval or a retry is not learned: a later retry corrects the prompt that described the task
+        prev = { id: learned ? e.turnId : (t.parent ?? e.turnId), d, fail: outcome(h, d, power, true), q, rich: taste(rules, q, d, power, true) }
         if (learned) {
           try {
-            // à partir d'ici, l'import ne reprendra plus les sessions: elles sont apprises en direct
+            // from here on the import no longer covers sessions: they are learned live
             if ((await $.store.get('since')) == null) await $.store.set('since', await $.clock.now())
             const history = await loadHistory($)
-            const sample: Sample = { id: e.turnId, w: words, h, o: outcome(h, d, t.power, false), s: t.steps }
+            const sample: Sample = { id: e.turnId, w: words, h, o: outcome(h, d, power, false), s: t.steps, q: taste(rules, q, d, power, false) }
             await $.store.set('history', [...history, sample].slice(-HISTORY))
           } catch (err) {
             $.ui.log(`model-fit: ${String(err)}`, { to: 'debug' })
@@ -199,9 +213,9 @@ export const register: Register = on => {
     const arg = e.args.trim().toLowerCase()
     if (arg === 'on' || arg === 'off') await $.store.set('enabled', arg === 'on')
     if (arg === 'learn') {
-      // refait l'import, avec les règles de cette version
+      // redo the import, with the rules of this version
       $.clock.after(0, () => void learnPast($))
-      return { text: "Import de tes anciennes sessions lancé en arrière-plan: une notification s'affichera à la fin." }
+      return { text: 'Import of your past sessions started in the background: a notification will appear when it is done.' }
     }
     return { text: await describe($) }
   })
@@ -212,11 +226,12 @@ export const register: Register = on => {
 
     const { Box, Text } = $.ui.resolve(e)
     const color = f.kind === 'ok' ? GREEN : f.kind === 'over' ? AMBER : RED
+    const keen = keenOf(f.q ?? 0) // a value stored before 0.3 has no quality demand
 
     return (
       <Box paddingX={1} gap={1}>
         <Text dimColor wrap="clip">{`${f.model} · ${f.effort ?? 'auto'}`}</Text>
-        <Text dimColor wrap="clip">{`difficulté ${f.d}/100 (${labelOf(f.d)})`}</Text>
+        <Text dimColor wrap="clip">{`difficulty ${f.d}/100 (${labelOf(f.d)})${keen ? ` · ${keen}` : ''}`}</Text>
         <Text color={color} bold wrap="clip">{verdictText(f)}</Text>
       </Box>
     )

@@ -2,24 +2,28 @@ export type Tier = 'haiku' | 'sonnet' | 'opus' | 'fable'
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
 /**
- * Une demande passée. h: difficulté selon les règles seules. o: difficulté retenue d'après l'issue du tour
- * (réussi, ou repris par ta demande suivante). s: nombre de requêtes modèle du tour, son volume de travail.
- * id: le tour, pour corriger o quand ta demande suivante le reprend.
+ * A past request. h: difficulty from the rules alone. o: difficulty retained from the outcome of the turn
+ * (succeeded, or retried by the next prompt). s: number of model requests in the turn, its volume of work.
+ * q: retained quality demand (0 to 1), absent from samples stored before 0.3.
+ * id: the turn, to correct o or q when the next prompt comes back to it.
  */
-export type Sample = { id?: string; w: string[]; h: number; o: number; s: number }
+export type Sample = { id?: string; w: string[]; h: number; o: number; s: number; q?: number }
 
 export type Fit = {
   model: string
-  /** null = effort non communiqué par le moteur (mode auto, ou modèle sans effort). */
+  /** null = effort not reported by the engine (auto mode, or a model without effort). */
   effort: Effort | null
-  /** Difficulté estimée de la demande, 0 à 100. Choisit le modèle. */
+  /** Estimated difficulty of the request, 0 to 100. Picks the model. */
   d: number
-  /** Volume de travail attendu, en demandes moyennes. Chiffre seulement l'économie. */
+  /** Expected volume of work, in average requests. Only sizes the savings. */
   vol: number
-  kind: 'ok' | 'over' | 'under'
-  /** Réglage le moins cher qui suffit, ex. « Sonnet · low ». */
+  /** Quality demand, 0 to 1: raises the targeted setting for open-ended tasks (design, writing…). */
+  q: number
+  /** thin: the setting will complete the task, with a less polished result. */
+  kind: 'ok' | 'over' | 'under' | 'thin'
+  /** Targeted setting: the cheapest one that meets the difficulty and the quality demand, e.g. "Sonnet · low". */
   best: string
-  /** % de limites économisé en suivant `best`; 0 sauf si kind = 'over'. */
+  /** % of limits saved by following `best`; 0 unless kind = 'over'. */
   saving: number
   reasons: string[]
 }

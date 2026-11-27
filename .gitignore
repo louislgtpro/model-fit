@@ -1,5 +1,5 @@
 .DS_Store
-# écrit par Claude Code à chaque chargement du mod
+# written by Claude Code each time the mod loads
 .claude-plugin/types/
 node_modules/
 *.log

@@ -4,7 +4,7 @@ import { estimate, outcome } from './fit'
 import type { Past } from './learn'
 import { reader, train, wanted } from './learn'
 
-// Un transcript réduit à l'essentiel, dans la forme qu'écrit Claude Code.
+// A transcript reduced to the essentials, in the shape Claude Code writes.
 const user = (text: unknown, extra: object) => JSON.stringify({ type: 'user', isSidechain: false, message: { role: 'user', content: text }, ...extra })
 const said = (id: string, model = 'claude-opus-5-5', extra: object = {}) =>
   JSON.stringify({ type: 'assistant', isSidechain: false, effort: 'xhigh', message: { model, id, content: [] }, ...extra })
@@ -13,21 +13,21 @@ const FEATURE = 'Ajoute un export CSV sur la page des factures, avec un test.'
 const LINES = [
   user(FEATURE, { turnOrigin: 'human', turnPromptId: 'p1', timestamp: '2026-11-01T10:00:00Z' }),
   said('m1'),
-  said('m1'), // même réponse, bloc suivant
-  user([{ type: 'tool_result', tool_use_id: 't', content: 'beaucoup de texte "turnOrigin":"human"' }], {}),
+  said('m1'), // same response, next block
+  user([{ type: 'tool_result', tool_use_id: 't', content: 'a lot of text "turnOrigin":"human"' }], {}),
   said('m2'),
-  said('s1', 'claude-haiku-5-5', { isSidechain: true }), // un sous-agent ne compte pas
+  said('s1', 'claude-haiku-5-5', { isSidechain: true }), // a subagent does not count
   user('toujours pas, même erreur', { turnOrigin: 'human', turnPromptId: 'p2', timestamp: '2026-11-01T10:05:00Z' }),
   said('m3'),
-  user('<task-notification>fini</task-notification>', { turnOrigin: 'task_notification', timestamp: '2026-11-01T10:06:00Z' }),
-  said('m4'), // tour d'une notification: n'appartient pas à ta reprise
+  user('<task-notification>done</task-notification>', { turnOrigin: 'task_notification', timestamp: '2026-11-01T10:06:00Z' }),
+  said('m4'), // a notification's turn: not part of the user's retry
   user('Explique ce que fait fit.ts', { turnOrigin: 'human', turnPromptId: 'p3', timestamp: '2026-11-01T10:07:00Z' }),
   said('m5'),
   user('[Request interrupted by user]', {}),
-  'pas du JSON',
+  'not JSON',
 ]
 
-test('un transcript: tes demandes, leurs requêtes, le réglage de la 1re', async () => {
+test('a transcript: user prompts, their requests, the setting of the first one', async () => {
   const turns: Past[] = []
   const on = reader(turns, 's')
   for (const l of LINES) if (wanted(l)) on(l)
@@ -40,14 +40,14 @@ test('un transcript: tes demandes, leurs requêtes, le réglage de la 1re', asyn
   expect(turns[0]?.effort).toBe('xhigh')
 })
 
-test('rejouer: la reprise relève la demande qu’elle reprend, le tour interrompu est écarté', async () => {
+test('replay: a retry raises the prompt it comes back to, the interrupted turn is dropped', async () => {
   const turns: Past[] = []
   const on = reader(turns, 's')
   for (const l of LINES) if (wanted(l)) on(l)
-  const copy = turns.map(t => ({ ...t, session: 'copie', steps: 0 })) // session dupliquée: ignorée
+  const copy = turns.map(t => ({ ...t, session: 'copy', steps: 0 })) // forked session: ignored
   const past = train([...turns, ...copy])
 
-  expect(past.length).toBe(1) // la reprise n'est pas apprise, l'interrompu non plus
+  expect(past.length).toBe(1) // the retry is not learned, nor is the interrupted turn
   const { d, h } = estimate(FEATURE, [], null)
-  expect(past[0]).toEqual({ id: 'p1', w: estimate(FEATURE, [], null).words, h, o: outcome(h, d, 84, true), s: 2 })
+  expect(past[0]).toEqual({ id: 'p1', w: estimate(FEATURE, [], null).words, h, o: outcome(h, d, 84, true), s: 2, q: 0 })
 })

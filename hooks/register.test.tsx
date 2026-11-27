@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
-test('deux tours: verdict avant la 1re requête, apprentissage, puis reprise qui corrige le tour d’avant', async ($, on) => {
-  const mem: Record<string, unknown> = { past: [] } // le store du mod, lisible par le test; import déjà fait
+test('two turns: verdict before the first request, learning, then a retry that corrects the turn before', async ($, on) => {
+  const mem: Record<string, unknown> = { past: [], rules: 3 } // the mod's store, readable by the test; import already done with the current rules
   on('store.get', (_, e) => ({ value: mem[e.key] }))
   on('store.set', (_, e) => ((mem[e.key] = e.value), { value: undefined }))
   on('clock.now', () => ({ value: 1_700_000_000_000 }))
@@ -21,7 +21,7 @@ test('deux tours: verdict avant la 1re requête, apprentissage, puis reprise qui
     await $.prompt.submit({ text } as never)
     await $.turn.start({ text, turnId })
     for await (const _ of $.turn.step({ turnId, index: 0, model: 'claude-opus-5-5', effort: 'xhigh', messageCount: 1 })) void _
-    await $.turn.complete({ turnId, answer: 'fait', durationMs: 900, isAborted: false, reason: 'answer' } as never)
+    await $.turn.complete({ turnId, answer: 'done', durationMs: 900, isAborted: false, reason: 'answer' } as never)
   }
   const band = () =>
     $.ui.mount({
@@ -33,12 +33,12 @@ test('deux tours: verdict avant la 1re requête, apprentissage, puis reprise qui
 
   await run('t1', 'renomme foo en bar dans utils.ts')
   let ui = await band()
-  // renommer une variable (difficulté ~8) sous Opus xhigh: Haiku · low suffit
-  expect((await ui.find({ type: 'Text', text: /trop élevé/ }))?.text).toContain('Haiku · low')
+  // renaming a variable (difficulty ~8) on Opus xhigh: Haiku · low is enough
+  expect((await ui.find({ type: 'Text', text: /too high/ }))?.text).toContain('Haiku · low')
   expect((await ui.find({ type: 'Text', text: /Opus 5\.5/ }))?.text).toBe('Opus 5.5 · xhigh')
   await ui.unmount()
 
-  // 1 tour réussi, 1 requête: difficulté retenue = l'estimation, volume = 1
+  // 1 successful turn, 1 request: retained difficulty = the estimate, volume = 1
   const history = () => mem.history as { id: string; o: number; s: number }[]
   expect(history().length).toBe(1)
   expect(history()[0]?.id).toBe('t1')
@@ -46,11 +46,11 @@ test('deux tours: verdict avant la 1re requête, apprentissage, puis reprise qui
   expect(history()[0]?.o).toBeLessThan(15)
 
   await run('t2', 'toujours pas, il reste des foo')
-  // la reprise relève le tour t1 de 20 points, n'est pas apprise elle-même, et part de ce niveau
+  // the retry raises turn t1 by 20 points, is not learned itself, and starts from that level
   expect(history().length).toBe(1)
   expect(history()[0]?.o).toBeGreaterThan(25)
   ui = await band()
-  const d = Number(/difficulté (\d+)/.exec((await ui.find({ type: 'Text', text: /difficulté/ }))?.text ?? '')?.[1])
+  const d = Number(/difficulty (\d+)/.exec((await ui.find({ type: 'Text', text: /difficulty/ }))?.text ?? '')?.[1])
   expect(d).toBeGreaterThan(25)
   await ui.unmount()
 })
