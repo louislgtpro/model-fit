@@ -1,30 +1,40 @@
-// Pure logic of model-fit: difficulty of a request, power of a setting (model × effort) and verdict.
-// The tables below are tunable priors. History corrects the estimated difficulty, not these tables.
-import type { Effort, Sample, Tier } from '../types'
+// Pure logic of model-fit: what a request needs (difficulty, quality demand, volume), how likely each setting
+// (model × effort) is to meet it, what each would cost, and the verdict. Three sources of evidence: a small model's
+// reading of the request (any language), local rules (a fallback and a second opinion), and the user's history,
+// through a calibration learned from outcomes and through similar past requests.
+import type { Effort, Reading, Relation, Sample, Tier } from '../types'
 
 // Reasoning power at effort medium (0-100), then the bonus or penalty of each effort. Spaced so that
 // each model covers a difficulty range: Haiku ≲ 28, Sonnet 30-65, Opus 60-78, Fable beyond.
 const BASE: Record<Tier, number> = { haiku: 30, sonnet: 60, opus: 78, fable: 92 }
 const BONUS: Record<Effort, number> = { low: -8, medium: 0, high: 4, xhigh: 6, max: 7 }
-// Cost per token relative to Sonnet = 1, from API prices: Haiku 5.5 $0.10/$0.50, Sonnet 5.5 $2/$10,
-// Opus 5.5 $4/$20, Fable 5.2 $8/$40 per million tokens (input/output).
-const PRICE: Record<Tier, number> = { haiku: 0.05, sonnet: 1, opus: 2, fable: 4 }
+// $ per million input tokens: Haiku 5.5 $0.10, Sonnet 5.5 $2, Opus 5.5 $4, Fable 5.2 $8. Output costs 5×,
+// a cache read 0.1×, a cache write 2× (one-hour cache).
+const IN: Record<Tier, number> = { haiku: 0.1, sonnet: 2, opus: 4, fable: 8 }
 // Tokens spent per effort, relative to high.
 const SPEND: Record<Effort, number> = { low: 0.5, medium: 0.75, high: 1, xhigh: 1.5, max: 2.5 }
+const OUT = 1200 // output tokens of one request at effort high, thinking included
+const ADDED = 2000 // tokens one request adds to the context (the prompt, tool results)
+export const CONTEXT = 20000 // context of a new session: system prompt and tools
 
-const MARGIN = 8 // targeted power above the difficulty
-const SLACK = 5 // "too low" when power falls below difficulty − SLACK
+const TAU = 6 // spread of the success curve: a setting 6 points above the need meets it 73 % of the time
+const TARGET = 0.8 // the recommended setting meets the request with at least this chance…
+const LOW = 0.3 // …and below this one, the current setting is too low
+const MARGIN = Math.round(TAU * Math.log(TARGET / (1 - TARGET))) // 8 points: TARGET with no uncertainty
 const RATIO = 2 // "too high" when the setting costs at least 2× the sufficient one…
-const MIN_GAIN = 0.5 // …and the savings are worth at least half an average request (no alert for trivial gains)
+const MIN_GAIN = 1 // …and the savings are worth at least one Sonnet request at effort medium
 const JUMP = 20 // largest rise of the retained difficulty for a turn the user had to come back to
 // Quality demand (0 to 1): how much a stronger setting improves the result, even when a smaller one can
-// complete the task. At 1, the targeted power rises by LIFT points; from KEEN upward, effort low is ruled out.
+// complete the task. At 1, the needed power rises by LIFT points; from KEEN upward, effort low is ruled out.
 const LIFT = 40
 const KEEN = 0.5
 
 const TIERS = Object.keys(BASE) as Tier[]
 const EFFORTS = Object.keys(BONUS) as Effort[]
+type Setting = { tier: Tier; effort: Effort }
+const ALL: Setting[] = TIERS.flatMap(tier => EFFORTS.map(effort => ({ tier, effort })))
 const clamp = (x: number, lo = 0, hi = 100) => Math.min(hi, Math.max(lo, x))
+const mean = (xs: readonly number[]) => (xs.length ? xs.reduce((n, x) => n + x, 0) / xs.length : 0)
 
 export const tierOf = (model: string): Tier | null =>
   /fable|mythos/i.test(model) ? 'fable' : /opus/i.test(model) ? 'opus' : /sonnet/i.test(model) ? 'sonnet' : /haiku/i.test(model) ? 'haiku' : null
@@ -41,59 +51,127 @@ export const nameOf = (model: string) => {
 export const labelOf = (d: number) => (d < 20 ? 'very simple' : d < 40 ? 'simple' : d < 60 ? 'moderate' : d < 80 ? 'complex' : 'very complex')
 
 const cap = (t: Tier, e: Effort) => BASE[t] + BONUS[e]
-const cost = (t: Tier, e: Effort) => PRICE[t] * SPEND[e]
-const work = (d: number) => 0.2 + d / 50 // prior volume, in average requests (~1 around d = 40), when no similar history exists
+const work = (d: number) => 0.2 + d / 50 // prior volume, in average requests (~1 around d = 40), with no reading
 export const powerOf = (t: Tier, e: Effort | null) => cap(t, e ?? 'medium')
 
 /**
- * Cheapest setting whose power exceeds the difficulty by a margin, raised by the quality demand `q`;
- * at equal cost, the most powerful one.
+ * Estimated cost of a turn in dollars at API prices. Each request reads the context from the cache and writes what
+ * it adds; the first request on another model than the current one writes the whole context to that model's cache,
+ * which can cost more than the turn itself in a long conversation. `context`: the tokens the last request read, 0
+ * before the first one, when no model has a cache to lose yet.
  */
-export function best(d: number, q = 0): { tier: Tier; effort: Effort } {
-  const top = { tier: 'fable' as Tier, effort: 'max' as Effort } // no combination is enough: the most powerful one
-  const all = TIERS.flatMap(tier => EFFORTS.map(effort => ({ tier, effort })))
-  const ok = all.filter(c => cap(c.tier, c.effort) >= d + MARGIN + LIFT * q && (q < KEEN || c.effort !== 'low'))
-  return ok.sort((a, b) => cost(a.tier, a.effort) - cost(b.tier, b.effort) || cap(b.tier, b.effort) - cap(a.tier, a.effort))[0] ?? top
+export function turnCost(t: Tier, e: Effort, steps: number, context: number, current: Tier | null) {
+  const request = Math.max(CONTEXT, context) * 0.1 + ADDED * 2 + OUT * SPEND[e] * 5
+  const move = t === current ? 0 : context * 1.9
+  return ((Math.max(1, steps) * request + move) * IN[t]) / 1e6
 }
 
 /**
- * `d` and `q` pick the targeted setting; `vol` (expected volume) only says whether the savings deserve an alert.
+ * Verdict for the current setting, and the cheapest setting that meets the request with a TARGET chance.
+ * The chance that a setting of power P meets a need N is σ((P − N) / spread), where spread grows with the
+ * uncertainty of the estimate (`sd`): an unsure estimate asks for a wider margin and raises fewer alerts.
+ * `d` and `q` set the need; `steps` and `context` only set the costs.
  * "under": the setting is likely to fail. "thin": it will complete the task, with a less polished result.
  */
-export function judge(tier: Tier, effort: Effort | null, d: number, vol = work(d), q = 0) {
+export function decide(tier: Tier, effort: Effort | null, est: { d: number; q: number; sd: number; steps: number }, context = 0) {
   const e = effort ?? 'medium'
-  const rec = best(d, q)
-  const mine = cost(tier, e)
-  const need = cost(rec.tier, rec.effort)
+  const spread = Math.hypot(TAU, est.sd)
+  const chance = (power: number, need: number) => 1 / (1 + Math.exp(-(power - need) / spread))
+  const need = est.d + LIFT * est.q
+  const price = (c: Setting) => turnCost(c.tier, c.effort, est.steps, context, tier)
+  const fits = ALL.filter(c => chance(cap(c.tier, c.effort), need) >= TARGET && (est.q < KEEN || c.effort !== 'low'))
+  const best = fits.sort((a, b) => price(a) - price(b) || cap(b.tier, b.effort) - cap(a.tier, a.effort))[0] ?? { tier: 'fable', effort: 'max' }
   const power = cap(tier, e)
+  const mine = price({ tier, effort: e })
+  const cheap = price(best)
+  const unit = turnCost('sonnet', 'medium', 1, context, 'sonnet')
   const kind: 'ok' | 'over' | 'under' | 'thin' =
-    power < d - SLACK ? 'under' : power < d + LIFT * q - SLACK ? 'thin' : mine >= RATIO * need && (mine - need) * vol >= MIN_GAIN ? 'over' : 'ok'
-  return { kind, best: rec, saving: kind === 'over' ? Math.min(99, Math.round(100 * (1 - need / mine))) : 0 }
+    chance(power, est.d) < LOW ? 'under' : chance(power, need) < LOW ? 'thin' : mine >= RATIO * cheap && mine - cheap >= MIN_GAIN * unit ? 'over' : 'ok'
+  return { kind, best, saving: kind === 'over' ? Math.min(99, Math.round(100 * (1 - cheap / mine))) : 0, chance: Math.round(100 * chance(power, need)) }
 }
 
 /**
- * Difficulty to retain for a turn, from its outcome. The request count plays no part: that is volume.
- * Succeeded: the estimate moves halfway back to the rules (nothing proves a cheaper setting would have failed),
- * without exceeding the power of the setting that was enough. Retried: it rises above the power used, by at
- * most JUMP points, because a retry sometimes comes from a misunderstood request, not from a weak model.
+ * The user's calibration: needed power = w0 + w1·(a − 50)/25 + w2·(h − 50)/25, with a the reading's difficulty
+ * and h the rules'. Learned like an item-response model: a turn passed or was retried at the power of the setting
+ * used, P(pass) = GUESS + (1 − GUESS − SLIP)·σ((power − need) / TAU). A pass on a weak setting lowers the need of
+ * similar requests; a retry on a strong one raises it, weakly, since some retries come from a misunderstanding.
+ * A pass on a strong setting proves little either way. Fitted by Fisher scoring under a prior centred on
+ * "the reading counts for 85 %, the rules for 15 %", so a short history barely moves it.
  */
-export const outcome = (h: number, d: number, power: number, failed: boolean) =>
-  Math.round(failed ? clamp(Math.min(d + JUMP, Math.max(d, power) + SLACK)) : Math.min(power, (h + d) / 2))
+export type Calib = { w: [number, number, number]; n: number; fails: number }
+const PRIOR: Calib['w'] = [50, 0.85 * 25, 0.15 * 25]
+const PRIOR_SD = [6, 4, 4]
+const GUESS = 0.1 // underpowered turns that still pass: the task was easier than it looked, or nobody checked
+const SLIP = 0.08 // retries that have nothing to do with power
+export const NEUTRAL: Calib = { w: PRIOR, n: 0, fails: 0 }
+
+const feat = (a: number, h: number) => [1, (a - 50) / 25, (h - 50) / 25]
+const dot = (w: readonly number[], x: readonly number[]) => w.reduce((n, wk, k) => n + wk * (x[k] ?? 0), 0)
+export const needed = (c: Calib, a: number, h: number) => clamp(dot(c.w, feat(a, h)))
+
+/** Solves A·x = b for a small system (Gauss with partial pivoting). */
+function solve(A: number[][], b: number[]) {
+  const n = b.length
+  const m = A.map((row, i) => [...row, b[i] ?? 0])
+  for (let c = 0; c < n; c++) {
+    let p = c
+    for (let r = c + 1; r < n; r++) if (Math.abs(m[r]![c]!) > Math.abs(m[p]![c]!)) p = r
+    ;[m[c], m[p]] = [m[p]!, m[c]!]
+    for (let r = 0; r < n; r++) {
+      if (r === c) continue
+      const f = m[r]![c]! / m[c]![c]!
+      for (let k = c; k <= n; k++) m[r]![k]! -= f * m[c]![k]!
+    }
+  }
+  return m.map((row, i) => row[n]! / row[i]!)
+}
+
+export function calibrate(samples: readonly Sample[]): Calib {
+  const data = samples.filter((x): x is Sample & { a: number; p: number } => x.a != null && x.p != null)
+  let w = [...PRIOR]
+  for (let it = 0; it < 30; it++) {
+    const g = w.map((wk, k) => -(wk - PRIOR[k]!) / PRIOR_SD[k]! ** 2)
+    const info = PRIOR_SD.map((sd, i) => PRIOR_SD.map((_, j) => (i === j ? 1 / sd ** 2 : 0)))
+    for (const s of data) {
+      const x = feat(s.a, s.h)
+      const sig = 1 / (1 + Math.exp(-(s.p - dot(w, x)) / TAU))
+      const P = GUESS + (1 - GUESS - SLIP) * sig
+      const dP = (1 - GUESS - SLIP) * sig * (1 - sig)
+      const r = s.f === 1 ? -dP / (1 - P) : dP / P // d log-likelihood / dz, where z = (power − need) / TAU
+      const fisher = (dP * dP) / (P * (1 - P)) / TAU ** 2
+      for (let i = 0; i < 3; i++) {
+        g[i]! -= (r * x[i]!) / TAU
+        for (let j = 0; j < 3; j++) info[i]![j]! += fisher * x[i]! * x[j]!
+      }
+    }
+    const step = solve(info, g)
+    w = w.map((wk, k) => wk + step[k]!)
+    if (Math.max(...step.map(Math.abs)) < 1e-3) break
+  }
+  return { w: w as Calib['w'], n: data.length, fails: data.filter(x => x.f === 1).length }
+}
 
 /**
- * Quality demand to retain for a turn. `rules`: the rule-based one; `q`: the estimate; `power`: the setting used.
- * The user complained about the result ("too basic", "not detailed enough"): it rises above what that setting
- * offered. Otherwise, on an open-ended task, it moves halfway toward what the setting offered: the choice of
- * model counts, upward and downward. On a closed task (rename, commit), that choice is ignored: a correct
- * result does not get better with a stronger model.
+ * Difficulty to retain for a turn, from its outcome, for similar requests later. Passed: the estimate moves halfway
+ * back to the prior (nothing proves a cheaper setting would have failed), without exceeding the power of the setting
+ * that was enough. Retried: it rises above the power used, by at most JUMP points.
  */
-export function taste(rules: number, q: number, d: number, power: number, thin: boolean) {
+export const outcome = (prior: number, d: number, power: number, failed: boolean) =>
+  Math.round(failed ? clamp(Math.min(d + JUMP, Math.max(d, power) + 5)) : Math.min(power, (prior + d) / 2))
+
+/**
+ * Quality demand to retain for a turn. The user complained about the result ("too basic", "not detailed enough"):
+ * it rises above what the setting used offered. Otherwise, on an open-ended task, it moves halfway toward what the
+ * setting offered: the choice of model counts, upward and downward. On a closed task (rename, commit, fix), that
+ * choice is ignored: a correct result does not get better with a stronger model.
+ */
+export function taste(open: boolean, q: number, d: number, power: number, thin: boolean) {
   const given = clamp((power - d - MARGIN) / LIFT, 0, 1)
-  return Math.round(100 * (thin ? Math.min(1, Math.max(q, given) + 0.4) : rules > 0 ? (q + given) / 2 : q)) / 100
+  return Math.round(100 * (thin ? Math.min(1, Math.max(q, given) + 0.4) : open ? (q + given) / 2 : q)) / 100
 }
 
 // The message says the previous result lacks quality without being wrong. Read from the start of the text only.
-// French and English wording: prompts are read in both languages.
+// These patterns (French and English only) stand in for the reading when the small model is unavailable.
 const THIN = /(?<!\p{L})(?:trop (?:basique|simple|simpliste|g[eé]n[eé]rique|fade|plat|l[eé]ger|court|superficiel|banal|classique)|pas assez (?:d[eé]taill|pouss|soign|abouti|travaill|pro(?!\p{L})|original|d[eé]velopp|approfondi|ambitieu|complet|pr[eé]cis)|manque (?:de |d')(?:d[eé]tails?|profondeur|finition|soin|originalit[eé]|r[eé]flexion|ambition|pr[eé]cision)|(?:beaucoup |bien |encore )?plus (?:d[eé]taill|pouss|soign|abouti|travaill|approfondi|d[eé]velopp|ambitieu|original|premium|complet)|(?:va|aller|allez) (?:beaucoup |encore )?plus loin|peu[xt] mieux faire|b[aâ]cl|amateur|pas (?:tr[eè]s |vraiment )?(?:beau|belle|joli|terrible|convaincant|[aà] la hauteur)|moche|[çc]a (?:ne )?va pas du tout|d[eé]cevant|d[eé][çc]u|too (?:basic|generic|simple|shallow|plain|bland)|not (?:detailed|polished|good|thorough) enough|lacks? (?:detail|depth|polish)|more (?:detail|depth|polish|refined|ambitious|thorough)|go (?:much )?further|do better)/iu
 export const isThin = (text: string) => THIN.test(text.trim().slice(0, 200))
 
@@ -137,7 +215,7 @@ const OPEN: [RegExp, number, string][] = [
 ]
 
 const STOP = new Set('dans pour avec cette cela ainsi aussi faire fais être elle elles nous vous leur mais donc alors tout tous plus très comme that this with from have what when your will into'.split(' '))
-const words = (s: string) => [...new Set(s.toLowerCase().split(/[^\p{L}\p{N}_]+/u).filter(x => x.length >= 4 && !STOP.has(x)))].slice(0, 24)
+const words = (s: string) => [...new Set(s.toLowerCase().split(/[^\p{L}\p{N}_]+/u).filter(x => x.length >= 4 && !STOP.has(x)))].slice(0, 16)
 // "Oui", "Yes, M3", "ok go ahead": the user approves what Claude proposed; those few words do not tell the size of the work.
 const AFFIRM = /^(?:oui|ok|okay|go|yes|yep|d'accord|vas-y|vas y|fais[- ]le(?=\s*(?:[,!.]|$))|continue|c'est bon|parfait|top|do it|proceed|lgtm)(?![\p{L}'])/iu
 
@@ -186,67 +264,155 @@ function heuristic(text: string) {
 }
 
 /**
- * The previous turn: its estimated difficulty and quality demand, and the ones to retain if it failed (`fail`,
- * `outcome(…, true)`) or if its result is judged too thin (`rich`, `taste(…, true)`).
+ * The previous turn: its estimated difficulty and quality demand, and the ones to retain if it failed (`fail`) or
+ * if its result is judged too thin (`rich`).
  */
 export type Prev = { d: number; fail: number; q: number; rich: number }
 
+export type Estimate = {
+  /** Difficulty, 0-100. */
+  d: number
+  /** Difficulty from the rules alone. */
+  h: number
+  /** Difficulty before similar requests are blended in: the calibrated reading, or the corrected rules. */
+  prior: number
+  /** Uncertainty of `d`, in points. */
+  sd: number
+  /** Quality demand, 0-1. */
+  q: number
+  /** An open-ended task, where a stronger model gives a better result (design, writing, architecture…). */
+  open: boolean
+  /** Expected model requests. */
+  steps: number
+  rel: Relation
+  words: string[]
+  tags: string[]
+  reading: Reading | null
+  reasons: string[]
+}
+
+const jaccard = (mine: ReadonlySet<string>, other: readonly string[] = []) => {
+  if (!mine.size || !other.length) return 0
+  const common = other.filter(y => mine.has(y)).length
+  return common / (mine.size + other.length - common)
+}
+
 /**
- * Difficulty (0-100) of a request, its quality demand (0-1) and its expected volume. Difficulty: rules on the
- * text, corrected by the user's average bias (retained − rules, over the last 60), then blended with similar
- * requests from the history (word similarity, at most 5 neighbours, weight up to 70 %). Quality demand and
- * volume are blended the same way; volume compares the neighbours' requests with the recent average. Approvals
- * and retries continue the previous turn: their text does not describe the task, so they are not learned
- * (`words` is empty).
+ * Difficulty (0-100) of a request, its quality demand (0-1) and its expected volume.
+ * With a reading: the reading's difficulty and the rules', through the user's calibration. Without one (the small
+ * model unavailable): the rules, corrected by the user's average bias over the last 60 requests. Then similar past
+ * requests are blended in (shared keywords, English keywords across languages: at most 5 neighbours, weight up to
+ * 70 %). A retry or a complaint about quality continues the previous turn: its text does not describe a task, so it
+ * is not learned (`words` and `tags` are empty).
  */
-export function estimate(text: string, history: readonly Sample[], prev: Prev | null) {
+export function estimate(text: string, reading: Reading | null, history: readonly Sample[], prev: Prev | null, calib: Calib = NEUTRAL): Estimate {
   const t = text.trim()
   const { h, rules, reasons } = heuristic(t)
-  const retry = prev != null && isRetry(t)
-  const thin = prev != null && !retry && isThin(t)
-  if (!retry && !thin && t.length < 80 && AFFIRM.test(t)) {
-    // at least 80 % of the previous turn's difficulty: a slightly generous setting beats a failure
+  const said: Relation = reading?.r ?? (isRetry(t) ? 'retry' : isThin(t) ? 'polish' : t.length < 80 && AFFIRM.test(t) ? 'continue' : 'new')
+  const rel: Relation = !prev && (said === 'retry' || said === 'polish') ? 'new' : said // nothing to come back to
+  const recent = history.slice(-60)
+  const avg = mean(recent.map(x => x.s)) || 3
+
+  if (!reading && rel === 'continue') {
+    // "ok", "Yes, M3": at least 80 % of the previous turn's difficulty, since these words do not tell the size of the work
     const d = Math.round(prev ? Math.max(h, prev.d * 0.8) : h)
     const q = Math.max(rules, prev?.q ?? 0)
-    return { d, h, q, rules, vol: work(d), words: [] as string[], reasons: ['follow-up to your previous request'] }
+    return { d, h, prior: d, sd: 10, q, open: q >= 0.4, steps: avg * work(d), rel, words: [], tags: [], reading, reasons: ['follow-up to your previous request'] }
   }
 
-  const ws = retry || thin ? [] : words(t)
-  const recent = history.slice(-60)
-  const bias = recent.length ? (recent.reduce((n, x) => n + x.o - x.h, 0) / recent.length) * (recent.length / (recent.length + 15)) : 0
-  const base = clamp(h + clamp(bias, -15, 15))
+  const fresh = rel !== 'retry' && rel !== 'polish'
+  const ws = fresh ? words(t) : []
+  const tags = fresh ? (reading?.t ?? []) : []
+  let prior: number
+  let sd: number
+  if (reading) {
+    prior = needed(calib, reading.d, h)
+    sd = 4 + 8 * (1 - reading.c)
+    reasons.unshift(`reading: difficulty ${reading.d}, quality demand ${reading.q}, ${reading.v} request(s), ${reading.r}, confidence ${Math.round(reading.c * 100)} %`)
+    if (Math.abs(prior - reading.d) >= 3) reasons.push(`personal calibration ${prior > reading.d ? '+' : '−'}${Math.abs(Math.round(prior - reading.d))}`)
+  } else {
+    const bias = recent.length ? (mean(recent.map(x => x.o - x.h)) * recent.length) / (recent.length + 15) : 0
+    prior = clamp(h + clamp(bias, -15, 15))
+    sd = 10
+    if (Math.abs(bias) >= 3) reasons.push(`personal correction ${bias > 0 ? '+' : '−'}${Math.abs(Math.round(bias))}`)
+  }
 
-  const mine = new Set(ws)
+  const mw = new Set(ws)
+  const mt = new Set(tags)
   const near = history
-    .map(x => {
-      const common = x.w.filter(y => mine.has(y)).length
-      return { ...x, sim: common / (mine.size + x.w.length - common || 1) }
-    })
-    .filter(x => x.sim >= 0.2)
+    .map(x => ({ x, sim: Math.max(jaccard(mw, x.w), jaccard(mt, x.t)) }))
+    .filter(n => n.sim >= 0.2)
     .sort((a, b) => b.sim - a.sim)
     .slice(0, 5)
   const mass = near.reduce((n, x) => n + x.sim, 0)
   const weight = Math.min(0.7, mass / 1.5)
-  const blend = (prior: number, of: (x: Sample) => number) =>
-    mass ? (1 - weight) * prior + weight * (near.reduce((n, x) => n + x.sim * of(x), 0) / mass) : prior
+  const blend = (base: number, of: (x: Sample) => number) =>
+    mass ? (1 - weight) * base + weight * (near.reduce((n, { x, sim }) => n + sim * of(x), 0) / mass) : base
 
-  let d = blend(base, x => x.o)
-  const avg = recent.reduce((n, x) => n + x.s, 0) / (recent.length || 1)
-  const vol = avg > 0 ? blend(work(d), x => x.s / avg) : work(d)
-  let q = blend(rules, x => x.q ?? rules)
-  if (retry && prev) {
+  let d = blend(prior, x => x.o)
+  sd *= 1 - 0.4 * weight
+  // the reading's request count, corrected by how far off it has been for this user
+  const counted = history.filter((x): x is Sample & { av: number } => x.av != null && x.s > 0).slice(-200)
+  const drift = counted.length ? (mean(counted.map(x => Math.log(x.s / x.av))) * counted.length) / (counted.length + 10) : 0
+  const steps = blend(reading ? reading.v * Math.exp(clamp(drift, -1.5, 1.5)) : avg * work(d), x => x.s)
+  const qPrior = reading ? 0.7 * reading.q + 0.3 * rules : rules
+  let q = blend(qPrior, x => x.q ?? qPrior)
+  if (rel === 'retry' && prev) {
     d = Math.max(d, prev.fail)
     q = Math.max(q, prev.q)
+    reasons.push('retry: the previous request failed')
   }
-  if (thin && prev) {
+  if (rel === 'polish' && prev) {
     // same task, to be redone better
     d = Math.max(d, prev.d)
     q = Math.max(q, prev.rich)
+    reasons.push('retry: the previous result was judged too thin')
   }
-
-  if (retry) reasons.push('retry: the previous request failed')
-  if (thin) reasons.push('retry: the previous result was judged too thin')
   if (near.length) reasons.push(`${near.length} similar request(s) in your history`)
-  if (Math.abs(bias) >= 3) reasons.push(`personal correction ${bias > 0 ? '+' : '−'}${Math.abs(Math.round(bias))}`)
-  return { d: Math.round(clamp(d)), h, q: Math.round(100 * clamp(q, 0, 1)) / 100, rules, vol: Math.round(vol * 10) / 10, words: ws, reasons }
+  return {
+    d: Math.round(clamp(d)),
+    h,
+    prior,
+    sd: Math.round(sd * 10) / 10,
+    q: Math.round(100 * clamp(q, 0, 1)) / 100,
+    open: qPrior >= 0.4,
+    steps: Math.round(steps * 10) / 10,
+    rel,
+    words: ws,
+    tags,
+    reading,
+    reasons,
+  }
 }
+
+/** A request worth learning: its text or its reading describes a task. */
+export const isLearned = (est: Estimate) => est.words.length >= 2 || est.tags.length >= 2
+
+/** What is kept of a turn that passed: keywords, the three estimates, the setting used and the outcome. */
+export function sampleOf(id: string, est: Estimate, power: number, steps: number, at?: number): Sample {
+  const r = est.reading
+  return {
+    id,
+    w: est.words,
+    ...(est.tags.length ? { t: est.tags } : {}),
+    h: est.h,
+    ...(r ? { a: r.d, aq: r.q, av: r.v } : {}),
+    p: power,
+    f: 0,
+    o: outcome(est.prior, est.d, power, false),
+    s: steps,
+    q: taste(est.open, est.q, est.d, power, false),
+    ...(at != null ? { at } : {}),
+  }
+}
+
+export const prevOf = (est: Estimate, power: number): Prev => ({
+  d: est.d,
+  fail: outcome(est.prior, est.d, power, true),
+  q: est.q,
+  rich: taste(est.open, est.q, est.d, power, true),
+})
+
+/** The correction a message brings to the turn before it: failed, or judged too thin. */
+export const amendOf = (rel: Relation, prev: Prev): Partial<Sample> | null =>
+  rel === 'retry' ? { o: prev.fail, f: 1 } : rel === 'polish' ? { q: prev.rich, f: 2 } : null

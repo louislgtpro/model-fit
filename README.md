@@ -1,26 +1,43 @@
 # model-fit
 
-A Claude Code mod that checks, before each prompt, whether the model and effort you have selected fit the request. It estimates how hard the request is and how much a stronger model would improve the result, then tells you when your setting is too high (you burn usage limits for nothing) or too low (you risk a failed or shallow answer).
+A Claude Code mod that checks every prompt before it reaches Claude. A small model reads the request in context, in any language, and the mod works out the cheapest model and effort that will handle it well. When the setting you selected does not fit, the request is held before Claude starts working on it, with the setting to use instead.
+
+A setting can fail to fit in three ways:
+
+- **Too high:** you burn usage limits for nothing.
+- **Too low:** the answer is likely to fail.
+- **Less polished:** the setting can do the task, but a stronger model would give a better result.
 
 ## What you see
 
-A line above the prompt, updated just before Claude starts answering:
+When the setting does not fit, the request is held and a message explains why:
 
 ```
-Opus 5.5 · xhigh   difficulty 8/100 (very simple)   ▼ too high → Haiku · low (≈ −99 % of limits)
+model-fit held this request before it reached Claude. Opus 5.5 · xhigh is more than this request needs
+(difficulty 8/100, very simple): Haiku · low would do it for about 99 % less of your limits.
+Switch with /model haiku and /effort low, then send it with /fit send. /fit send alone sends it unchanged.
+```
+
+- `/fit send` sends the held request, with whatever setting is now selected.
+- Your text also comes back in the prompt box (as a suggestion: press Tab), so submitting it again unchanged sends it as is.
+- A request is held once: the second time, it always goes through.
+
+A line above the prompt shows the last analysis:
+
+```
+Opus 5.5 · xhigh   difficulty 8/100 (very simple)   ⏸ held · ▼ too high → Haiku · low (≈ −99 % of limits)
 Sonnet 5.5 · medium  difficulty 41/100 (moderate)   ✓ consistent
-Haiku 5.5 · low    difficulty 70/100 (complex)      ▲ too low → Opus · medium
+Haiku 5.5 · low    difficulty 70/100 (complex)      ▲ too low → Opus · high
 Sonnet 5.5 · medium  difficulty 37/100 (simple) · very high quality demand   ▲ less polished result → Fable · medium
 ```
 
-Requests are read in both English and French.
+Commands:
 
-- When the verdict is "too high", "too low" or "less polished result", a notification also appears.
-- `/fit` shows details of the last analysis: detected signals, quality demand, expected volume, verdict, and how many requests have been learned.
-- `/fit off` turns the mod off, `/fit on` turns it back on.
-- `/fit learn` replays the learning step over your past sessions. It also runs automatically on first start and after an update that changes the rules.
+- `/fit` shows the details of the last analysis: what the small model understood, the estimated difficulty, the quality demand and the expected number of model requests, the chance that the current setting meets the request, the verdict, and the state of your personal calibration.
+- `/fit off` turns the mod off, and `/fit on` turns it back on.
+- `/fit learn` replays the learning over your past sessions. It also runs automatically on first start and after an update that changes the rules.
 
-The mod never changes your model or effort for you. It tells you what to pick, and you adjust with `/model` and `/effort`.
+Only prompts you type are checked. The mod ignores notifications, messages from other sessions, scheduled tasks, slash commands and prompts typed while Claude is working, and it never holds anything in a non-interactive run (`claude -p`).
 
 ## Installation
 
@@ -44,50 +61,111 @@ While the repository is private, installation only works for people who have acc
 
 ## How it decides
 
-1. **Difficulty (0 to 100).** Rules read your request, in French and in English: building or adding a feature, refactoring, debugging, security, performance, broad scope, thoroughness, requested rigour, lists, cited files, pasted code, length. Other signals lower the score: renaming, translation, commit messages, a simple question, words like "just" or "quickly". A short approval ("ok", "go ahead", "Yes, M3") is worth at least 80 % of the previous turn's difficulty, because those few words do not describe the size of the work they trigger.
-2. **Quality demand (0 to 1).** A smaller model can complete an open-ended task and still deliver a less polished result, with less thought put into the details. Rules detect such tasks: design and interface work, writing, creative work, architecture and strategy, reviews, and explicit wording such as "polished", "premium" or "detailed". Closed tasks (renaming, committing, fixing a bug) have one right answer and get no quality demand, even on a visual subject. At full demand, the targeted power rises by 40 points, and from 0.5 upward the `low` effort is ruled out.
-3. **Learning, on three separate measures.** The number of model requests in a turn measures its volume, not the reasoning it needs. A long but mechanical task should therefore never push you toward a stronger model.
-   - **Difficulty, from the outcome of the turn.** If your next message comes back to the turn (for example "still broken", "that's wrong", "same error", "I get an error…", "try again", "No, …"), the retained difficulty rises above the power of the setting that was used, by at most 20 points. The follow-up itself is estimated at least at that level. Otherwise, the retained difficulty moves back toward the rule-based estimate, without exceeding the power of the setting that was enough.
-   - **Quality demand, from your complaints and from the model you choose.** If your next message says the result lacks quality (for example "too basic", "not detailed enough", "go further"), the retained demand rises above what the setting used could offer, and the follow-up is estimated at that level. Otherwise, on open-ended tasks only, the retained demand moves halfway toward what your setting offered: using a strong model for design work raises it, being satisfied with a modest one lowers it. On closed tasks your choice of model is ignored, because that is where limits are wasted.
-   - **Volume, from the number of model requests in the turn** (tool round-trips). It is only used to size the savings.
-   - From this data, the mod corrects the average bias of the rules for you. Similar requests (shared words) weigh up to 70 % of the difficulty, quality demand and volume estimates.
-   - On first start, the mod replays all your past Claude Code sessions, across every project, from the local transcripts. The model, effort and request count of each turn are read from them. After that, it learns from every turn as it happens, in all your projects, including new ones.
-4. **Cheapest setting that is enough.** Among the 20 model × effort combinations, the mod keeps the cheapest one whose power exceeds the difficulty by a margin of 8 points, plus the lift from the quality demand.
-5. **Verdict.**
-   - "Too low" when the power of your current setting falls 5 points below the difficulty: the answer is likely to fail.
-   - "Less polished result" when the setting can do the task but falls short of the difficulty raised by the quality demand.
-   - "Too high" when it costs at least twice as much as the sufficient setting and the savings, multiplied by the expected volume, exceed half an average request. No alert for trivial gains, but an easy and long task can trigger one.
-   - Otherwise, "consistent".
+The mod combines three sources: a small model that understands the request, local rules, and your own history.
+
+### 1. Reading the request
+
+Before the request is sent, Claude Haiku 5.5 (effort low) reads it together with your previous prompt and the end of Claude's last reply. Haiku costs about 1/40 of an Opus request. It returns:
+
+- **Difficulty (0 to 100):** the reasoning power a correct and complete result needs, on a scale anchored by examples (renaming is trivial, a bug with a clear error is moderate, a subtle concurrency bug is hard).
+- **Quality demand (0 to 1):** how much a stronger model would improve a result that a smaller one can already produce. It is high for design, interfaces, writing, architecture and creative work, and zero for closed tasks with one right answer (fixing a bug, renaming, committing).
+- **Expected model requests:** how many tool round trips the turn will likely take.
+- **The relation to the previous turn:**
+  - a new task;
+  - a go-ahead ("yes, do M3"), rated as the work it approves;
+  - a report that the previous answer failed;
+  - a complaint that its result lacks quality.
+- **A confidence**, and a few English keywords that let requests in different languages match each other.
+
+The request is never truncated in the middle. A very long one keeps its start and its end. If Haiku does not answer within 8 seconds, or is unavailable, the local rules take over.
+
+### 2. Local rules
+
+Rules on the text (French and English) give a second opinion and the fallback. They look at:
+
+- what the request asks for: building, refactoring, debugging, security, performance, a broad scope, a request for rigour;
+- its shape: lists, cited files, pasted code, length.
+
+Other signals lower the score: renaming, translation, simple questions.
+
+### 3. Personal calibration
+
+Your history teaches the mod how much power your requests really need. Each past turn records three things:
+
+- what the reading and the rules said;
+- the power of the setting that was used;
+- whether your next message came back to it because it failed.
+
+From these, the mod fits an item-response model, the same family of models used to calibrate exam questions. A setting of power P meets a request that needs N with probability σ((P − N) / 6), with a floor and a ceiling for outcomes that have nothing to do with power. N is a weighted sum of the reading's difficulty and the rules', and the weights are learned:
+
+- A turn that passed on a weak setting lowers the need of similar requests.
+- A retry on a strong setting raises it, but only weakly, since a retry can also come from a misunderstood request.
+- A turn that passed on a strong setting proves little either way.
+
+The fit starts from "the reading counts for 85 %, the rules for 15 %". A short history barely moves it. The more often you use smaller settings, the more it learns about what they can handle.
+
+### 4. Similar requests
+
+Up to five past requests that share keywords with the new one weigh up to 70 % of its difficulty, quality demand and expected volume. The reading's English keywords make a request in French match one in Spanish.
+
+Past turns keep what was learned from their outcome:
+
+- **Difficulty:** it rises after a retry, by at most 20 points, and never exceeds the power of a setting that was enough.
+- **Quality demand:** it rises after a complaint. Otherwise, on open-ended tasks only, it moves halfway toward what your chosen setting offered. Your choice of model counts there, and only there.
+
+### 5. Chance of success and cost
+
+For each of the 20 model × effort combinations, the mod computes:
+
+- **the chance that it meets the request.** The quality demand raises the need by up to 40 points. The less certain the estimate (a low confidence, no similar requests), the wider the margin.
+- **the cost of the turn at API prices,** prompt cache included.
+
+The prompt cache matters. In a long conversation, the first request on a different model rewrites the whole context into that model's cache. Moving from Opus to Sonnet for a short turn can therefore cost more than staying on Opus, and the mod then recommends lowering the effort instead. Haiku remains cheap enough to pay for that rewrite on trivial requests. At the start of a session, no cache is lost yet.
+
+The recommended setting is the cheapest one with at least an 80 % chance of meeting the request.
+
+### 6. Verdict
+
+- **Too low:** the current setting has less than a 30 % chance of handling the difficulty.
+- **Less polished result:** it can handle the difficulty, but has less than a 30 % chance of meeting the quality demand.
+- **Too high:** it costs at least twice as much as the recommended setting, and the savings exceed one Sonnet request.
+- Otherwise, **consistent**.
+
+Any verdict other than consistent holds the request.
 
 The starting tables sit at the top of [`hooks/fit.ts`](hooks/fit.ts):
 
 | | Haiku | Sonnet | Opus | Fable |
 |---|---|---|---|---|
 | Power at effort medium | 30 | 60 | 78 | 92 |
-| Cost per token (Sonnet = 1) | 0.05 | 1 | 2 | 4 |
+| Input price, $ per million tokens | 0.10 | 2 | 4 | 8 |
 
 | Effort | low | medium | high | xhigh | max |
 |---|---|---|---|---|---|
 | Power bonus | −8 | 0 | +4 | +6 | +7 |
 | Tokens spent (high = 1) | 0.5 | 0.75 | 1 | 1.5 | 2.5 |
 
-Costs follow API list prices (Haiku 5.5 at $0.10, Sonnet 5.5 at $2, Opus 5.5 at $4, Fable 5.2 at $8 per million input tokens). Power values and per-effort spend are starting estimates, meant to be tuned in this file.
+Costs follow API list prices: output at 5× input, cache reads at 0.1×, cache writes at 2× (one-hour cache). Power values and per-effort spend are starting estimates, meant to be tuned in this file.
 
 ## Data and privacy
 
-- Everything stays on your machine. The mod makes no network calls and no model calls.
-- On first start, and on each `/fit learn`, it reads your session transcripts in the background, from the `projects` folder of the Claude Code configuration directory. It only decodes your requests and the headers of the responses (model, effort), never tool results.
-- Per request, it keeps at most 24 keywords (words of 4 letters or more, excluding common words), four numbers, and the turn identifier. It never keeps the full text. It keeps at most 2,000 requests recovered from past sessions and 2,000 learned since.
-- The data lives in the mod's own storage, a JSON file in the Claude Code configuration directory. Uninstalling the mod stops collection; `/fit off` suspends the analysis and live learning.
+- **What is sent:** each prompt you type is sent to Claude Haiku before it goes out, together with your previous prompt and the end of Claude's last reply. The mod does this through your own Claude Code session, to the same provider your prompts already go to. These calls count toward your usage, at about 1/40 of an Opus request each.
+- **The first import:** on first start, and on each `/fit learn`, the mod reads your session transcripts in the background, from the `projects` folder of the Claude Code configuration directory. It only decodes your prompts and the text of the replies, never tool results. Up to 1,500 past prompts are then sent to Haiku in batches of eight, once each. This costs a few cents at API prices.
+- **What is kept, per request:**
+  - at most 16 of its own keywords and 8 English keywords from the reading;
+  - the estimates (numbers), the power of the setting used, the outcome and the turn identifier.
+- **What is never kept:** the text of a request, or the reading's summary of it (which only appears in `/fit` during the session).
+- **Limits:** at most 2,000 requests recovered from past sessions and 2,000 learned since.
+- **Where it lives:** the mod's own storage, a JSON file in the Claude Code configuration directory.
+- Uninstalling the mod stops everything. `/fit off` stops the reading, the gate and live learning.
 
 ## Known limits
 
-- Your subscription does not necessarily count usage in proportion to API prices, so the percentage of savings is an order of magnitude, not an exact figure.
-- A failed answer is only detected if you come back to it in your next message with words such as "still broken", "that's wrong" or "I get an error". A follow-up can also come from a misunderstood request rather than from a model that is too weak. The mod still counts it as a failure, hence the 20-point cap on the increase.
-- Quality demand is inferred, not measured: nothing compares the answers of two models. The mod relies on the kind of task, on your complaints, and on the model you chose, so a habit of always using the strongest model raises the demand it learns for open-ended tasks.
-- A successful turn does not prove that a cheaper setting would have been enough. Without a failure, the retained difficulty therefore moves back toward the rules instead of dropping lower.
-- Lines starting with `/` (commands, skills) are not analysed.
-- After a `/model` or `/effort` change, the displayed line keeps the old setting until your next prompt.
+- **Savings are approximate.** Your subscription does not necessarily count usage in proportion to API prices, so the percentage of savings is an order of magnitude.
+- **Failures are detected from your next message.** A failure counts only if that message comes back to the turn. A follow-up can also come from a misunderstood request, which is why the calibration allows for retries unrelated to power.
+- **Quality demand is inferred, not measured:** nothing compares the answers of two models. Always using the strongest model raises the demand learned for open-ended tasks.
+- **The effort is not always known in time.** The engine does not report the session's effort before the first request of a turn. The gate uses the effort of the last turn, or the one you set with `/effort`. After you change it in the `/model` picker, the next prompt may be judged with the old effort. It still goes through the second time, and the line above the prompt is corrected once the turn starts.
+- **Reading adds a short wait.** It typically takes one to two seconds before the request is sent, and at most 8 seconds.
 
 ## Development
 
@@ -96,11 +174,12 @@ claude plugin validate .
 claude plugin test .
 ```
 
-- `hooks/fit.ts`: the calculation, with no dependency on the engine.
+- `hooks/ai.ts`: the instructions given to the small model, the prompts, and defensive parsing of its replies.
+- `hooks/fit.ts`: the rules, the calibration, the estimate, the costs and the verdict, with no dependency on the engine.
 - `hooks/learn.ts`: reading transcripts and replaying past sessions.
-- `hooks/register.tsx`: the wiring into Claude Code (analysis at the start of a turn, learning at the end, background import, the line above the prompt, `/fit`).
+- `hooks/register.tsx`: the wiring into Claude Code. It covers the gate on prompt submission, the readings, the background import, learning at the end of each turn, the line above the prompt and `/fit`.
 - `types/index.d.ts`: shared types and the mod's state contract.
-- `hooks/*.test.ts(x)`: tests for the calculation, the import, and two simulated turns (including a follow-up).
+- `hooks/*.test.ts(x)`: tests for the parsing, the calculation, the import, and the gate (a held request, a retry in Spanish, the fallback without the small model).
 
 Tested with Claude Code 2.1.330.
 

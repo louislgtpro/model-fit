@@ -1,12 +1,16 @@
 {
   "name": "model-fit",
-  "owner": { "name": "Louis" },
-  "metadata": { "description": "model-fit: checks, before each prompt, that the Claude Code model and effort fit the request." },
+  "owner": {
+    "name": "Louis"
+  },
+  "metadata": {
+    "description": "model-fit: before a prompt reaches Claude, checks that the Claude Code model and effort fit the request."
+  },
   "plugins": [
     {
       "name": "model-fit",
       "source": "./",
-      "description": "Before each prompt: estimated difficulty and quality demand, and a verdict on the selected model and effort (too high for usage limits, too low, or a less polished result)."
+      "description": "Reads each prompt before it is sent (any language) and holds it when the model and effort do not fit, with the cheapest setting that will handle it. Learns from your history."
     }
   ]
 }

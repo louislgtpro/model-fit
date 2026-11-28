@@ -1,10 +1,24 @@
 // Learning from past conversations. Claude Code transcripts (one JSONL file per session, across all projects)
-// give, for each prompt the user typed, the model, the effort and the requests of the turn.
-import type { Sample } from '../types'
-import type { Prev } from './fit'
-import { estimate, isRetry, isThin, levelOf, outcome, powerOf, taste, tierOf } from './fit'
+// give, for each prompt the user typed, the model, the effort and the requests of the turn, plus what came just
+// before it (the previous prompt, the end of Claude's reply) so that the small model reads it in context.
+import type { Reading, Sample } from '../types'
+import type { Ask } from './ai'
+import type { Calib, Prev } from './fit'
+import { NEUTRAL, amendOf, calibrate, estimate, isLearned, levelOf, powerOf, prevOf, sampleOf, tierOf } from './fit'
 
-export type Past = { id: string; session: string; at: number; text: string; model: string; effort: unknown; steps: number; aborted?: boolean }
+export type Past = {
+  id: string
+  session: string
+  at: number
+  text: string
+  /** The prompt before it in the same session, and the end of Claude's reply to it. */
+  previous?: string
+  reply?: string
+  model: string
+  effort: unknown
+  steps: number
+  aborted?: boolean
+}
 
 /** The only useful lines: user prompts, responses, interruptions. Large tool results are never decoded. */
 export const wanted = (line: string) =>
@@ -20,6 +34,8 @@ const textOf = (c: unknown): string =>
 /** Reads a transcript line by line and adds the user's prompts (turnOrigin "human") to `turns`, each with its requests. */
 export function reader(turns: Past[], session: string) {
   let cur: Past | null = null
+  let previous: string | undefined // the last prompt the user typed in this session
+  let said: string | undefined // the end of Claude's last reply
   const seen = new Set<string>() // a response is written over several lines, one per block: messages are counted
   return (line: string) => {
     let j: Record<string, any>
@@ -40,9 +56,13 @@ export function reader(turns: Past[], session: string) {
       seen.clear()
       // other origins (task notification, another session…) open a turn that is not a user prompt
       if (j.turnOrigin !== 'human' || j.isMeta || !text || text.startsWith('<')) return
-      cur = { id: String(j.turnPromptId ?? j.promptId ?? j.uuid), session, at: Date.parse(j.timestamp), text, model: '', effort: undefined, steps: 0 }
+      cur = { id: String(j.turnPromptId ?? j.promptId ?? j.uuid), session, at: Date.parse(j.timestamp), text, previous, reply: said, model: '', effort: undefined, steps: 0 }
+      previous = text
       turns.push(cur)
-    } else if (j.type === 'assistant' && cur) {
+    } else if (j.type === 'assistant') {
+      const text = textOf(j.message?.content).trim()
+      if (text) said = text.slice(-1500)
+      if (!cur) return
       const id = j.message?.id ?? j.requestId
       if (typeof id !== 'string' || seen.has(id)) return
       seen.add(id)
@@ -56,33 +76,47 @@ export function reader(turns: Past[], session: string) {
   }
 }
 
-/**
- * Replays past prompts in order, as if the mod had been there: estimate with the history of the time, retained
- * difficulty from the outcome (retried or not, within the same session), quality demand from the setting that
- * was chosen and from any complaint, volume from the requests.
- */
-export function train(turns: readonly Past[]): Sample[] {
-  // a resumed or forked session copies the prompts of the original: the most complete copy is kept
+/** A resumed or forked session copies the prompts of the original: the most complete copy is kept. In time order. */
+export function unique(turns: readonly Past[]): Past[] {
   const byId = new Map<string, Past>()
   for (const t of turns) if ((byId.get(t.id)?.steps ?? -1) < t.steps) byId.set(t.id, t)
+  return [...byId.values()].sort((a, b) => a.at - b.at)
+}
 
+/** A past turn worth replaying: a real model answered it and it was not interrupted. */
+export const replayable = (t: Past) => tierOf(t.model) != null && !t.aborted && t.steps > 0 && !Number.isNaN(t.at)
+
+export const askOf = (t: Past): Ask => ({ text: t.text, previous: t.previous, reply: t.reply })
+
+/**
+ * Replays past prompts in order, as if the mod had been there: estimate with the history and calibration of the
+ * time (refitted every 25 learned turns), outcome from the next prompt in the same session (retried, judged too
+ * thin, or neither), quality demand from the setting chosen, volume from the requests. `labels` holds the small
+ * model's readings by turn; a turn without one is estimated by the rules.
+ */
+export function train(turns: readonly Past[], labels: Readonly<Record<string, Reading>> = {}): Sample[] {
   const out: Sample[] = []
   const last = new Map<string, Prev & { i: number }>() // per session: a retry targets the turn just before it, in the same place
-  for (const t of [...byId.values()].sort((a, b) => a.at - b.at)) {
+  let calib: Calib = NEUTRAL
+  let fitted = 0
+  for (const t of unique(turns)) {
     const prev = last.get(t.session) ?? null
     last.delete(t.session)
     const tier = tierOf(t.model)
-    if (!tier || t.aborted || !t.steps || Number.isNaN(t.at)) continue
+    if (!tier || !replayable(t)) continue
 
+    if (out.length - fitted >= 25) {
+      calib = calibrate(out)
+      fitted = out.length
+    }
+    const est = estimate(t.text, labels[t.id] ?? null, out, prev, calib)
     const target = prev ? out[prev.i] : undefined
-    if (prev && target && isRetry(t.text)) out[prev.i] = { ...target, o: prev.fail }
-    else if (prev && target && isThin(t.text)) out[prev.i] = { ...target, q: prev.rich }
-    const est = estimate(t.text, out, prev)
+    const fix = prev ? amendOf(est.rel, prev) : null
+    if (prev && target && fix) out[prev.i] = { ...target, ...fix }
     const power = powerOf(tier, levelOf(t.effort))
-    const learned = est.words.length >= 2
-    const q = (thin: boolean) => taste(est.rules, est.q, est.d, power, thin)
-    if (learned) out.push({ id: t.id, w: est.words, h: est.h, o: outcome(est.h, est.d, power, false), s: t.steps, q: q(false) })
-    last.set(t.session, { d: est.d, fail: outcome(est.h, est.d, power, true), q: est.q, rich: q(true), i: learned ? out.length - 1 : (prev?.i ?? -1) })
+    const learned = isLearned(est)
+    if (learned) out.push(sampleOf(t.id, est, power, t.steps))
+    last.set(t.session, { ...prevOf(est, power), i: learned ? out.length - 1 : (prev?.i ?? -1) })
   }
   return out
 }
