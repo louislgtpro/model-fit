@@ -69,9 +69,12 @@ test('in a long conversation, a switch rewrites the cache: moving down to Sonnet
   const deep = decide('opus', 'xhigh', sure(40), 150_000)
   expect(deep.best.tier).toBe('opus')
   expect(deep.kind).toBe('ok')
-  // Haiku is cheap enough to pay for the rewrite on a trivial request
-  expect(decide('opus', 'xhigh', sure(10), 150_000).best.tier).toBe('haiku')
+  // not even Haiku pays for the detour on a trivial request: it rewrites the cache twice, there and back
+  expect(decide('opus', 'xhigh', sure(10), 150_000).best.tier).toBe('opus')
+  expect(decide('sonnet', 'medium', sure(10), 100_000)).toEqual(expect.objectContaining({ kind: 'ok', best: { tier: 'sonnet', effort: 'low' } }))
   expect(turnCost('sonnet', 'low', 1, 150_000, 'opus')).toBeGreaterThan(turnCost('opus', 'low', 1, 150_000, 'opus'))
+  // a long turn on a short context can still justify the detour
+  expect(decide('opus', 'xhigh', { ...sure(10), steps: 40 }, 30_000).best.tier).toBe('haiku')
 })
 
 test('quality demand raises the targeted setting for an open-ended task, not for a closed one', async () => {

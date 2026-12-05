@@ -57,13 +57,16 @@ export const powerOf = (t: Tier, e: Effort | null) => cap(t, e ?? 'medium')
 /**
  * Estimated cost of a turn in dollars at API prices. Each request reads the context from the cache and writes what
  * it adds; the first request on another model than the current one writes the whole context to that model's cache,
- * which can cost more than the turn itself in a long conversation. `context`: the tokens the last request read, 0
- * before the first one, when no model has a cache to lose yet.
+ * which can cost more than the turn itself in a long conversation. A switch is rarely one way: the next request
+ * that needs the current model rewrites the whole context again, at that model's price, so a detour counts twice.
+ * `context`: the tokens the last request read, 0 before the first one, when no model has a cache to lose yet
+ * (and no way back to pay for).
  */
 export function turnCost(t: Tier, e: Effort, steps: number, context: number, current: Tier | null) {
   const request = Math.max(CONTEXT, context) * 0.1 + ADDED * 2 + OUT * SPEND[e] * 5
-  const move = t === current ? 0 : context * 1.9
-  return ((Math.max(1, steps) * request + move) * IN[t]) / 1e6
+  const detour = t === current || current === null || context === 0 ? 0 : (context + steps * ADDED) * 1.9 * IN[current]
+  const move = t === current ? 0 : context * 1.9 * IN[t]
+  return (Math.max(1, steps) * request * IN[t] + move + detour) / 1e6
 }
 
 /**

@@ -120,7 +120,7 @@ For each of the 20 model × effort combinations, the mod computes:
 - **the chance that it meets the request.** The quality demand raises the need by up to 40 points. The less certain the estimate (a low confidence, no similar requests), the wider the margin.
 - **the cost of the turn at API prices,** prompt cache included.
 
-The prompt cache matters. In a long conversation, the first request on a different model rewrites the whole context into that model's cache. Moving from Opus to Sonnet for a short turn can therefore cost more than staying on Opus, and the mod then recommends lowering the effort instead. Haiku remains cheap enough to pay for that rewrite on trivial requests. At the start of a session, no cache is lost yet.
+The prompt cache matters. In a long conversation, the first request on a different model rewrites the whole context into that model's cache, and the next request that needs your current model rewrites it again. A detour to a cheaper model therefore pays twice, there and back, and for a short turn it costs more than staying put. The mod then recommends lowering the effort instead, which keeps the cache. It only suggests another model when a long turn on a short context makes the detour worth it. At the start of a session, no cache is lost yet and no way back is charged.
 
 The recommended setting is the cheapest one with at least an 80 % chance of meeting the request.
 
