@@ -29,6 +29,13 @@ const JUMP = 20 // largest rise of the retained difficulty for a turn the user h
 const LIFT = 40
 const KEEN = 0.5
 
+// The advisor: a stronger model that the working model consults (the engine's `advisorModel` setting). On a
+// substantial request it lifts the current setting part of the way to the advisor's power. The mod never counts
+// on it to recommend a weaker model, it only spares a setting a false "too low" alarm.
+const ADVISE_LIFT = 0.4 // share of the gap to the advisor's power that the consultations make up
+const ADVISE_FROM = 15 // requests under this difficulty are not worth a consultation
+const ADVISE_SPAN = 25 // the lift is full from difficulty ADVISE_FROM + ADVISE_SPAN
+
 const TIERS = Object.keys(BASE) as Tier[]
 const EFFORTS = Object.keys(BONUS) as Effort[]
 type Setting = { tier: Tier; effort: Effort }
@@ -69,14 +76,24 @@ export function turnCost(t: Tier, e: Effort, steps: number, context: number, cur
   return (Math.max(1, steps) * request * IN[t] + move + detour) / 1e6
 }
 
+const reach = (d: number) => clamp((d - ADVISE_FROM) / ADVISE_SPAN, 0, 1)
+
+/** Power of a setting with the advisor's help on a request of difficulty `d`: unchanged unless the advisor is stronger. */
+function boosted(t: Tier, e: Effort, d: number, advisor: Tier | null) {
+  const own = cap(t, e)
+  const top = advisor ? cap(advisor, 'medium') : 0
+  return top > own ? own + ADVISE_LIFT * (top - own) * reach(d) : own
+}
+
 /**
  * Verdict for the current setting, and the cheapest setting that meets the request with a TARGET chance.
  * The chance that a setting of power P meets a need N is σ((P − N) / spread), where spread grows with the
  * uncertainty of the estimate (`sd`): an unsure estimate asks for a wider margin and raises fewer alerts.
  * `d` and `q` set the need; `steps` and `context` only set the costs.
  * "under": the setting is likely to fail. "thin": it will complete the task, with a less polished result.
+ * `advisor`: the tier of the advisor model, if one is set: it lifts the current setting, not the settings it is compared to.
  */
-export function decide(tier: Tier, effort: Effort | null, est: { d: number; q: number; sd: number; steps: number }, context = 0) {
+export function decide(tier: Tier, effort: Effort | null, est: { d: number; q: number; sd: number; steps: number }, context = 0, advisor: Tier | null = null) {
   const e = effort ?? 'medium'
   const spread = Math.hypot(TAU, est.sd)
   const chance = (power: number, need: number) => 1 / (1 + Math.exp(-(power - need) / spread))
@@ -84,13 +101,13 @@ export function decide(tier: Tier, effort: Effort | null, est: { d: number; q: n
   const price = (c: Setting) => turnCost(c.tier, c.effort, est.steps, context, tier)
   const fits = ALL.filter(c => chance(cap(c.tier, c.effort), need) >= TARGET && (est.q < KEEN || c.effort !== 'low'))
   const best = fits.sort((a, b) => price(a) - price(b) || cap(b.tier, b.effort) - cap(a.tier, a.effort))[0] ?? { tier: 'fable', effort: 'max' }
-  const power = cap(tier, e)
+  const mineP = boosted(tier, e, est.d, advisor)
   const mine = price({ tier, effort: e })
   const cheap = price(best)
   const unit = turnCost('sonnet', 'medium', 1, context, 'sonnet')
   const kind: 'ok' | 'over' | 'under' | 'thin' =
-    chance(power, est.d) < LOW ? 'under' : chance(power, need) < LOW ? 'thin' : mine >= RATIO * cheap && mine - cheap >= MIN_GAIN * unit ? 'over' : 'ok'
-  return { kind, best, saving: kind === 'over' ? Math.min(99, Math.round(100 * (1 - cheap / mine))) : 0, chance: Math.round(100 * chance(power, need)) }
+    chance(mineP, est.d) < LOW ? 'under' : chance(mineP, need) < LOW ? 'thin' : mine >= RATIO * cheap && mine - cheap >= MIN_GAIN * unit ? 'over' : 'ok'
+  return { kind, best, saving: kind === 'over' ? Math.min(99, Math.round(100 * (1 - cheap / mine))) : 0, chance: Math.round(100 * chance(mineP, need)), advised: mineP > cap(tier, e) ? advisor : null }
 }
 
 /**

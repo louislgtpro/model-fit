@@ -52,6 +52,8 @@ export type Fit = {
   saving: number
   /** Estimated chance (%) that the current setting meets the request, quality demand included. */
   chance: number
+  /** The advisor model (e.g. "Fable") whose help lifted the current setting on this request; absent when none did. */
+  advisor?: string
   /** What the small model understood of the request, in English; absent when the local rules estimated it alone. */
   task?: string
   /** The request was held before reaching Claude. */

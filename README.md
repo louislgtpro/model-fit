@@ -133,6 +133,8 @@ The recommended setting is the cheapest one with at least an 80 % chance of meet
 
 Any verdict other than consistent holds the request.
 
+**The advisor.** If you set an advisor model (the `advisorModel` setting of Claude Code), the working model consults a stronger one on substantial requests. The mod reads that setting before each verdict. On a request of difficulty 15 or more, it counts the advisor as lifting your current setting by up to 40 % of the gap to the advisor's power, so Sonnet with a Fable advisor is no longer called too low for a request that Sonnet alone could not handle. `/fit` says when the advisor was counted. The mod never counts on the advisor to recommend a weaker model, so it adds no "too high" verdicts.
+
 The starting tables sit at the top of [`hooks/fit.ts`](hooks/fit.ts):
 
 | | Haiku | Sonnet | Opus | Fable |

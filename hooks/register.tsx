@@ -198,7 +198,10 @@ async function verdict($: EngineInterface, est: Estimate, model: string, effort:
   const tier = tierOf(model)
   if (!tier) return null
   const { context } = await $.session.usage()
-  const v = decide(tier, effort, est, context.tokens ?? 0)
+  // the advisor model the person set, if any: it lifts a weaker setting, so it counts in the verdict
+  const set = await $.settings.read({ key: 'advisorModel' }).catch(() => undefined)
+  const advisor = typeof set === 'string' ? tierOf(set) : null
+  const v = decide(tier, effort, est, context.tokens ?? 0, advisor)
   const fit: Fit = {
     model: nameOf(model),
     effort,
@@ -209,6 +212,7 @@ async function verdict($: EngineInterface, est: Estimate, model: string, effort:
     best: `${cap1(v.best.tier)} · ${v.best.effort}`,
     saving: v.saving,
     chance: v.chance,
+    ...(v.advised ? { advisor: cap1(v.advised) } : {}),
     ...(est.reading?.task ? { task: est.reading.task } : {}),
     reasons: est.reasons,
   }
@@ -257,6 +261,7 @@ async function describe($: EngineInterface) {
     ...lines,
     `Last request: ${settingOf(f)}${f.held ? ' (held)' : ''}.${f.task ? ` Understood as: ${f.task}.` : ' Estimated by the local rules alone.'}`,
     `Difficulty ${f.d}/100 (${labelOf(f.d)})${f.q >= 0.2 ? `, ${keenOf(f.q)} (${Math.round(f.q * 100)} %)` : ''}, about ${f.steps} model request(s). Chance that ${settingOf(f)} meets it: ${f.chance} %.`,
+    ...(f.advisor ? [`Your ${f.advisor} advisor is counted: it lifts ${settingOf(f)} on a request this size, and its consultations are in the costs.`] : []),
     `Verdict: ${verdictText(f)}`,
     `Signals: ${f.reasons.length ? f.reasons.join('; ') : 'none'}.`,
   ].join('\n')

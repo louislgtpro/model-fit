@@ -77,6 +77,24 @@ test('in a long conversation, a switch rewrites the cache: moving down to Sonnet
   expect(decide('opus', 'xhigh', { ...sure(10), steps: 40 }, 30_000).best.tier).toBe('haiku')
 })
 
+test('an advisor spares a setting a false "too low", and never justifies recommending a weaker model', async () => {
+  const hard = sure(66)
+  // alone, Sonnet · medium is too low for this request; with a Fable advisor it stands a fair chance
+  expect(decide('sonnet', 'medium', hard).kind).toBe('under')
+  const helped = decide('sonnet', 'medium', hard, 0, 'fable')
+  expect(helped.kind).not.toBe('under')
+  expect(helped.advised).toBe('fable')
+  expect(helped.chance).toBeGreaterThan(decide('sonnet', 'medium', hard).chance)
+  // the recommendation is the same with or without it, so it adds no "too high" verdicts
+  for (const d of [8, 30, 50, 66, 80]) {
+    expect(decide('opus', 'xhigh', sure(d), 0, 'fable').best).toEqual(decide('opus', 'xhigh', sure(d)).best)
+    expect(decide('opus', 'xhigh', sure(d), 0, 'fable').kind === 'over').toBe(decide('opus', 'xhigh', sure(d)).kind === 'over')
+  }
+  // a trivial request is not worth a consultation, and a working model as strong as the advisor gets no help
+  expect(decide('opus', 'xhigh', sure(8), 0, 'fable')).toEqual(decide('opus', 'xhigh', sure(8)))
+  expect(decide('fable', 'medium', hard, 0, 'fable')).toEqual(decide('fable', 'medium', hard))
+})
+
 test('quality demand raises the targeted setting for an open-ended task, not for a closed one', async () => {
   expect(['haiku', 'sonnet']).toContain(decide('opus', 'medium', sure(36)).best.tier) // a small model can do it…
   expect(decide('opus', 'medium', sure(36, 1)).best.tier).toBe('fable') // …with a less polished result
