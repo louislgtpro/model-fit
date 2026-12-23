@@ -4,7 +4,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { Effort, Fit, Reading, Sample, Tier } from '../types'
 import { READER, SYSTEM, batch, parseBatch, parseReading, single } from './ai'
 import type { Calib, Estimate, Prev } from './fit'
-import { amendOf, calibrate, cap1, decide, estimate, isLearned, labelOf, levelOf, nameOf, powerOf, prevOf, sampleOf, tierOf, upgrade } from './fit'
+import { amendOf, calibrate, cap1, decide, estimate, isLearned, labelOf, lagOf, LATEST, levelOf, nameOf, powerOf, prevOf, sampleOf, tierOf, upgrade } from './fit'
 import type { Past } from './learn'
 import { askOf, reader, replayable, train, unique, wanted } from './learn'
 
@@ -42,7 +42,7 @@ const keenOf = (q: number) => (q < 0.2 ? '' : q < 0.5 ? 'moderate quality demand
 const settingOf = (f: Fit) => `${f.model} · ${f.effort ?? 'auto'}`
 
 /** The reason shown when a request is held, with the commands that apply the advice. */
-function holdText(f: Fit, best: Setting, tier: Tier, effort: Effort | null) {
+function holdText(f: Fit, best: Setting, tier: Tier, effort: Effort | null, older = false) {
   const level = `difficulty ${f.d}/100, ${labelOf(f.d)}`
   const why =
     f.kind === 'over'
@@ -50,7 +50,7 @@ function holdText(f: Fit, best: Setting, tier: Tier, effort: Effort | null) {
       : f.kind === 'under'
         ? `${settingOf(f)} is likely to fail on this request (${level}; about ${f.chance} % chance of meeting it). Recommended: ${f.best}.`
         : `${settingOf(f)} would complete this request with a less polished result (${level}, ${keenOf(f.q)}). Recommended: ${f.best}.`
-  const switches = [best.tier !== tier ? `/model ${best.tier}` : '', best.effort !== effort ? `/effort ${best.effort}` : ''].filter(Boolean)
+  const switches = [best.tier !== tier || older ? `/model ${best.tier}` : '', best.effort !== effort ? `/effort ${best.effort}` : ''].filter(Boolean)
   return `model-fit held this request before it reached Claude. ${why} Switch with ${switches.join(' and ')}, then send it with /fit send. /fit send alone sends it unchanged.`
 }
 
@@ -201,7 +201,10 @@ async function verdict($: EngineInterface, est: Estimate, model: string, effort:
   // the advisor model the person set, if any: it lifts a weaker setting, so it counts in the verdict
   const set = await $.settings.read({ key: 'advisorModel' }).catch(() => undefined)
   const advisor = typeof set === 'string' ? tierOf(set) : null
-  const v = decide(tier, effort, est, context.tokens ?? 0, advisor)
+  const lag = lagOf(model)
+  const v = decide(tier, effort, est, context.tokens ?? 0, advisor, lag)
+  // an older generation of the recommended model is itself part of the advice: name the version to move to
+  const older = lag > 0 && v.best.tier === tier
   const fit: Fit = {
     model: nameOf(model),
     effort,
@@ -209,14 +212,14 @@ async function verdict($: EngineInterface, est: Estimate, model: string, effort:
     steps: est.steps,
     q: est.q,
     kind: v.kind,
-    best: `${cap1(v.best.tier)} · ${v.best.effort}`,
+    best: `${cap1(v.best.tier)}${older ? ` ${LATEST[tier]}` : ''} · ${v.best.effort}`,
     saving: v.saving,
     chance: v.chance,
     ...(v.advised ? { advisor: cap1(v.advised) } : {}),
     ...(est.reading?.task ? { task: est.reading.task } : {}),
     reasons: est.reasons,
   }
-  return { fit, best: v.best, tier }
+  return { fit, best: v.best, tier, older }
 }
 
 /** Reads the request and estimates it, before it is sent. */
@@ -311,7 +314,7 @@ export const register: Register = on => {
       held = text
       await update($, last, () => ({ ...v.fit, held: true }))
       $.clock.after(100, () => void giveBack($, text))
-      return { drop: holdText(v.fit, v.best, v.tier, effortSeen) }
+      return { drop: holdText(v.fit, v.best, v.tier, effortSeen, v.older) }
     } catch (err) {
       $.ui.log(`model-fit: ${String(err)}`, { to: 'debug' }) // the analysis must never stop a request by accident
       return next(e)
@@ -349,7 +352,7 @@ export const register: Register = on => {
             const v = await verdict($, a.est, e.model, level)
             if (v) await update($, last, () => v.fit)
             t.est = a.est
-            t.power = powerOf(tier, level)
+            t.power = powerOf(tier, level, lagOf(e.model))
             t.parent = p?.id
             if (level) await $.store.set('effort', level) // where the next session starts from
           } catch (err) {

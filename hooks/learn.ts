@@ -4,7 +4,7 @@
 import type { Reading, Sample } from '../types'
 import type { Ask } from './ai'
 import type { Calib, Prev } from './fit'
-import { NEUTRAL, amendOf, calibrate, estimate, isLearned, levelOf, powerOf, prevOf, sampleOf, tierOf } from './fit'
+import { NEUTRAL, amendOf, calibrate, estimate, isLearned, lagOf, levelOf, powerOf, prevOf, sampleOf, tierOf } from './fit'
 
 export type Past = {
   id: string
@@ -113,7 +113,7 @@ export function train(turns: readonly Past[], labels: Readonly<Record<string, Re
     const target = prev ? out[prev.i] : undefined
     const fix = prev ? amendOf(est.rel, prev) : null
     if (prev && target && fix) out[prev.i] = { ...target, ...fix }
-    const power = powerOf(tier, levelOf(t.effort))
+    const power = powerOf(tier, levelOf(t.effort), lagOf(t.model))
     const learned = isLearned(est)
     if (learned) out.push(sampleOf(t.id, est, power, t.steps))
     last.set(t.session, { ...prevOf(est, power), i: learned ? out.length - 1 : (prev?.i ?? -1) })

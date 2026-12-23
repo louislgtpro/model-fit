@@ -13,8 +13,8 @@ A setting can fail to fit in three ways:
 When the setting does not fit, the request is held and a message explains why:
 
 ```
-model-fit held this request before it reached Claude. Opus 5.5 · xhigh is more than this request needs
-(difficulty 8/100, very simple): Haiku · low would do it for about 99 % less of your limits.
+model-fit held this request before it reached Claude. Opus 5.6 · xhigh is more than this request needs
+(difficulty 8/100, very simple): Haiku · low would do it for about 98 % less of your limits.
 Switch with /model haiku and /effort low, then send it with /fit send. /fit send alone sends it unchanged.
 ```
 
@@ -25,10 +25,10 @@ Switch with /model haiku and /effort low, then send it with /fit send. /fit send
 A line above the prompt shows the last analysis:
 
 ```
-Opus 5.5 · xhigh   difficulty 8/100 (very simple)   ⏸ held · ▼ too high → Haiku · low (≈ −99 % of limits)
-Sonnet 5.5 · medium  difficulty 41/100 (moderate)   ✓ consistent
-Haiku 5.5 · low    difficulty 70/100 (complex)      ▲ too low → Opus · high
-Sonnet 5.5 · medium  difficulty 37/100 (simple) · very high quality demand   ▲ less polished result → Fable · medium
+Opus 5.6 · xhigh   difficulty 8/100 (very simple)   ⏸ held · ▼ too high → Haiku · low (≈ −98 % of limits)
+Sonnet 5.6 · medium  difficulty 41/100 (moderate)   ✓ consistent
+Haiku 5.5 · low    difficulty 70/100 (complex)      ▲ too low → Sonnet · high
+Sonnet 5.5 · medium  difficulty 37/100 (simple) · very high quality demand   ▲ less polished result → Sonnet 5.6 · xhigh
 ```
 
 Commands:
@@ -137,17 +137,20 @@ Any verdict other than consistent holds the request.
 
 The starting tables sit at the top of [`hooks/fit.ts`](hooks/fit.ts):
 
-| | Haiku | Sonnet | Opus | Fable |
+| | Haiku 5.5 | Sonnet 5.6 | Opus 5.6 | Fable 5.2 |
 |---|---|---|---|---|
-| Power at effort medium | 30 | 60 | 78 | 92 |
+| Power at effort medium | 30 | 76 | 90 | 92 |
 | Input price, $ per million tokens | 0.10 | 2 | 4 | 8 |
+| Cache read, share of the input price | 0.1 | 0.05 | 0.05 | 0.025 |
 
 | Effort | low | medium | high | xhigh | max |
 |---|---|---|---|---|---|
 | Power bonus | −8 | 0 | +4 | +6 | +7 |
 | Tokens spent (high = 1) | 0.5 | 0.75 | 1 | 1.5 | 2.5 |
 
-Costs follow API list prices: output at 5× input, cache reads at 0.1×, cache writes at 2× (one-hour cache). Power values and per-effort spend are starting estimates, meant to be tuned in this file.
+Costs follow API list prices: output at 5× input, cache reads as in the table, cache writes at 2× (one-hour cache). Power values and per-effort spend are starting estimates, meant to be tuned in this file.
+
+**Model generations.** The table gives the newest generation of each model. Sonnet 5.6 and Opus 5.6 (21 December 2026) are priced like the 5.5 models, and Anthropic's launch benchmarks put them well above: at the same effort, Sonnet 5.6 reaches the level of Opus 5.5 or beyond, and Opus 5.6 is 14 points above Opus 5.5 on the Artificial Analysis index and above Fable 5.2 on nearly every published benchmark. The powers above follow those figures, cautiously: Fable stays slightly higher for what the benchmarks do not measure, such as writing and design, and Opus 5.6 at effort high already outranks Fable at effort medium for half the price. An older model keeps its former power: Sonnet 5.5 and Opus 5.5 are rated 60 and 78, so they are judged as before, and when the advice is to move to the newest generation of the same model, the message names the version (`Sonnet 5.6 · xhigh`). The settings that the mod recommends are always the newest generation.
 
 ## Data and privacy
 

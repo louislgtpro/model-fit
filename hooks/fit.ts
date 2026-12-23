@@ -4,13 +4,20 @@
 // through a calibration learned from outcomes and through similar past requests.
 import type { Effort, Reading, Relation, Sample, Tier } from '../types'
 
-// Reasoning power at effort medium (0-100), then the bonus or penalty of each effort. Spaced so that
-// each model covers a difficulty range: Haiku ≲ 28, Sonnet 30-65, Opus 60-78, Fable beyond.
-const BASE: Record<Tier, number> = { haiku: 30, sonnet: 60, opus: 78, fable: 92 }
+// Reasoning power at effort medium (0-100) of the newest generation of each model, then the bonus or penalty of
+// each effort. Anchored on Anthropic's launch benchmarks of Sonnet 5.6 and Opus 5.6 (21 December 2026): at the same
+// effort, Sonnet 5.6 reaches the level of Opus 5.5 or beyond (FrontierCode 2.0 at medium: 47 % against 31 %; Artificial
+// Analysis index 49 against 45), and Opus 5.6 sits 14 index points above Opus 5.5 at the same price and above Fable 5.2
+// on nearly every published benchmark. Fable stays a little higher for what those benchmarks do not measure (writing,
+// design). Haiku ≲ 28, Sonnet 5.6 up to ~68, Opus 5.6 up to ~82, Fable beyond.
+const BASE: Record<Tier, number> = { haiku: 30, sonnet: 76, opus: 90, fable: 92 }
+export const LATEST: Record<Tier, string> = { haiku: '5.5', sonnet: '5.6', opus: '5.6', fable: '5.2' }
 const BONUS: Record<Effort, number> = { low: -8, medium: 0, high: 4, xhigh: 6, max: 7 }
-// $ per million input tokens: Haiku 5.5 $0.10, Sonnet 5.5 $2, Opus 5.5 $4, Fable 5.2 $8. Output costs 5×,
-// a cache read 0.1×, a cache write 2× (one-hour cache).
+// $ per million input tokens: Haiku 5.5 $0.10, Sonnet 5.6 $2, Opus 5.6 $4, Fable 5.2 $8 (unchanged since 5.5). Output
+// costs 5×, a cache write 2× (one-hour cache), a cache read READ× the input price: 0.05× on Sonnet and Opus 5.5 and
+// later, 0.025× on Fable 5.2, 0.1× on Haiku.
 const IN: Record<Tier, number> = { haiku: 0.1, sonnet: 2, opus: 4, fable: 8 }
+const READ: Record<Tier, number> = { haiku: 0.1, sonnet: 0.05, opus: 0.05, fable: 0.025 }
 // Tokens spent per effort, relative to high.
 const SPEND: Record<Effort, number> = { low: 0.5, medium: 0.75, high: 1, xhigh: 1.5, max: 2.5 }
 const OUT = 1200 // output tokens of one request at effort high, thinking included
@@ -58,8 +65,19 @@ export const nameOf = (model: string) => {
 export const labelOf = (d: number) => (d < 20 ? 'very simple' : d < 40 ? 'simple' : d < 60 ? 'moderate' : d < 80 ? 'complex' : 'very complex')
 
 const cap = (t: Tier, e: Effort) => BASE[t] + BONUS[e]
+
+/**
+ * Power an older generation lacks against the newest of its tier (BASE): Sonnet 5.5 and Opus 5.5 were rated 60 and 78
+ * before the 5.6 models. Only Sonnet and Opus have had a generation that mattered; the others count as current.
+ */
+export function lagOf(model: string) {
+  const m = /(sonnet|opus)-(\d)(?:-(\d{1,2})(?!\d))?/i.exec(model)
+  if (!m) return 0
+  const v = Number(m[2]) * 10 + Number(m[3] ?? 0)
+  return m[1]?.toLowerCase() === 'sonnet' ? (v >= 56 ? 0 : v >= 55 ? 16 : 20) : v >= 56 ? 0 : v >= 55 ? 12 : 16
+}
 const work = (d: number) => 0.2 + d / 50 // prior volume, in average requests (~1 around d = 40), with no reading
-export const powerOf = (t: Tier, e: Effort | null) => cap(t, e ?? 'medium')
+export const powerOf = (t: Tier, e: Effort | null, lag = 0) => cap(t, e ?? 'medium') - lag
 
 /**
  * Estimated cost of a turn in dollars at API prices. Each request reads the context from the cache and writes what
@@ -70,17 +88,17 @@ export const powerOf = (t: Tier, e: Effort | null) => cap(t, e ?? 'medium')
  * (and no way back to pay for).
  */
 export function turnCost(t: Tier, e: Effort, steps: number, context: number, current: Tier | null) {
-  const request = Math.max(CONTEXT, context) * 0.1 + ADDED * 2 + OUT * SPEND[e] * 5
-  const detour = t === current || current === null || context === 0 ? 0 : (context + steps * ADDED) * 1.9 * IN[current]
-  const move = t === current ? 0 : context * 1.9 * IN[t]
+  const request = Math.max(CONTEXT, context) * READ[t] + ADDED * 2 + OUT * SPEND[e] * 5
+  const detour = t === current || current === null || context === 0 ? 0 : (context + steps * ADDED) * (2 - READ[current]) * IN[current]
+  const move = t === current ? 0 : context * (2 - READ[t]) * IN[t]
   return (Math.max(1, steps) * request * IN[t] + move + detour) / 1e6
 }
 
 const reach = (d: number) => clamp((d - ADVISE_FROM) / ADVISE_SPAN, 0, 1)
 
 /** Power of a setting with the advisor's help on a request of difficulty `d`: unchanged unless the advisor is stronger. */
-function boosted(t: Tier, e: Effort, d: number, advisor: Tier | null) {
-  const own = cap(t, e)
+function boosted(t: Tier, e: Effort, d: number, advisor: Tier | null, lag = 0) {
+  const own = cap(t, e) - lag
   const top = advisor ? cap(advisor, 'medium') : 0
   return top > own ? own + ADVISE_LIFT * (top - own) * reach(d) : own
 }
@@ -92,8 +110,9 @@ function boosted(t: Tier, e: Effort, d: number, advisor: Tier | null) {
  * `d` and `q` set the need; `steps` and `context` only set the costs.
  * "under": the setting is likely to fail. "thin": it will complete the task, with a less polished result.
  * `advisor`: the tier of the advisor model, if one is set: it lifts the current setting, not the settings it is compared to.
+ * `lag`: the power the current model lacks against the newest of its tier (lagOf); the settings compared to are the newest.
  */
-export function decide(tier: Tier, effort: Effort | null, est: { d: number; q: number; sd: number; steps: number }, context = 0, advisor: Tier | null = null) {
+export function decide(tier: Tier, effort: Effort | null, est: { d: number; q: number; sd: number; steps: number }, context = 0, advisor: Tier | null = null, lag = 0) {
   const e = effort ?? 'medium'
   const spread = Math.hypot(TAU, est.sd)
   const chance = (power: number, need: number) => 1 / (1 + Math.exp(-(power - need) / spread))
@@ -101,13 +120,13 @@ export function decide(tier: Tier, effort: Effort | null, est: { d: number; q: n
   const price = (c: Setting) => turnCost(c.tier, c.effort, est.steps, context, tier)
   const fits = ALL.filter(c => chance(cap(c.tier, c.effort), need) >= TARGET && (est.q < KEEN || c.effort !== 'low'))
   const best = fits.sort((a, b) => price(a) - price(b) || cap(b.tier, b.effort) - cap(a.tier, a.effort))[0] ?? { tier: 'fable', effort: 'max' }
-  const mineP = boosted(tier, e, est.d, advisor)
+  const mineP = boosted(tier, e, est.d, advisor, lag)
   const mine = price({ tier, effort: e })
   const cheap = price(best)
   const unit = turnCost('sonnet', 'medium', 1, context, 'sonnet')
   const kind: 'ok' | 'over' | 'under' | 'thin' =
     chance(mineP, est.d) < LOW ? 'under' : chance(mineP, need) < LOW ? 'thin' : mine >= RATIO * cheap && mine - cheap >= MIN_GAIN * unit ? 'over' : 'ok'
-  return { kind, best, saving: kind === 'over' ? Math.min(99, Math.round(100 * (1 - cheap / mine))) : 0, chance: Math.round(100 * chance(mineP, need)), advised: mineP > cap(tier, e) ? advisor : null }
+  return { kind, best, saving: kind === 'over' ? Math.min(99, Math.round(100 * (1 - cheap / mine))) : 0, chance: Math.round(100 * chance(mineP, need)), advised: mineP > cap(tier, e) - lag ? advisor : null }
 }
 
 /**
