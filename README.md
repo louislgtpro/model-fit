@@ -164,7 +164,7 @@ Costs follow API list prices: output at 5× input, cache reads as in the table, 
 
 ## Known limits
 
-- **The local rules read English only.** Requests in any language are understood by the small model. When it is unavailable, a request in another language is judged on its shape alone (length, lists, files, pasted code), and failures or complaints in it are not detected.
+- **The local rules read English only.** The small model understands requests in any language, but the rules still count for part of every verdict: about 15 % of the difficulty and 30 % of the quality demand. In another language that share mostly stays silent, so an open-ended request is rated a little lower. When the small model is unavailable, such a request is judged on its shape alone (length, lists, files, pasted code), and failures or complaints in it are not detected.
 - **Savings are approximate.** Your subscription does not necessarily count usage in proportion to API prices, so the percentage of savings is an order of magnitude.
 - **Failures are detected from your next message.** A failure counts only if that message comes back to the turn. A follow-up can also come from a misunderstood request, which is why the calibration allows for retries unrelated to power.
 - **Quality demand is inferred, not measured:** nothing compares the answers of two models. Always using the strongest model raises the demand learned for open-ended tasks.

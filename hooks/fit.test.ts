@@ -179,6 +179,9 @@ test('without a reading, English patterns stand in for it', async () => {
   for (const t of ['not working, same error', 'I have an error in Xcode: Cannot find X in scope', 'Try again', 'still broken']) expect(isRetry(t)).toBe(true)
   for (const t of ['No thanks', 'Yes, commit and push', BIG]) expect(isRetry(t)).toBe(false)
   for (const t of ['too basic, go further', 'too generic, more polish']) expect(isThin(t)).toBe(true)
+  // ordinary requests that look like an approval or an open-ended task
+  expect(estimate('Top bar is misaligned', null, [], { d: 70, fail: 90, q: 0.6, rich: 1 }).words).not.toEqual([])
+  for (const t of ['Update requirements.txt', 'Fix the inventory page']) expect(estimate(t, null, [], null).q).toBe(0)
   expect(estimate('Yes, M3', null, [], { d: 70, fail: 90, q: 0.6, rich: 1 }).d).toBe(56)
   expect(estimate('Yes, M3', null, [], { d: 70, fail: 90, q: 0.6, rich: 1 }).words).toEqual([])
   expect(estimate('not working, same error', null, [], { d: 40, fail: 60, q: 0, rich: 0.4 }).d).toBeGreaterThan(59)

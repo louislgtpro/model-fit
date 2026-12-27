@@ -239,7 +239,7 @@ const SIGNALS: [RegExp, number, string][] = [
   [w(String.raw`analy[sz]|compar|evaluat|research|investigat|diagnos|calculat|algorithm|strateg|optimal`), 8, 'analysis'],
   [w(String.raw`ultrathink|think (?:hard|deep|carefully)|in depth|rigorous|careful|reliab`), 10, 'rigour requested'],
   [w(String.raw`rename|renaming|typo|spelling|translate|reformat|indent|lint(?!\p{L})|missing import|commit message`), -16, 'micro-edit'],
-  [w(String.raw`explain|what(?:'s| is)|summari[sz]e|show me|display|list (?:the|all)|how (?:many|much)|where is`), -10, 'reading / question'],
+  [w(String.raw`explain|what(?:'s| is)|summari[sz]e|show me|list (?:the|all)|how (?:many|much)|where is`), -10, 'reading / question'],
   [w(String.raw`quick|just|simply|simple(?!\p{L})|small(?!\p{L})|minor`), -8, 'light request'],
 ]
 
@@ -247,8 +247,8 @@ const SIGNALS: [RegExp, number, string][] = [
 const OPEN: [RegExp, number, string][] = [
   [w(String.raw`design|mock-?up|interface|ui(?!\p{L})|ux(?!\p{L})|landing|home ?page|visual|graphic|animation|typograph|palette|colou?rs?(?!\p{L})|branding|logo|icons?(?!\p{L})|illustration|layout|theme|aesthetic`), 0.6, 'design / interface'],
   [w(String.raw`draft (?:a|an|the|me)|write (?:a|an|the|me)|writing|article|copywriting|storytelling|slogan|pitch|speech|newsletter|presentation|documentation|readme`), 0.45, 'writing'],
-  [w(String.raw`creati|original|innov|brainstorm|ideas?(?!\p{L})|concept(?!ion)|imagine|invent|(?:suggest|propose) (?:some|several)|naming`), 0.4, 'creativity'],
-  [w(String.raw`architectur|strateg|roadmap|action plan|specification|specify|requirements|modell?ing`), 0.4, 'architecture / strategy'],
+  [w(String.raw`creati|original|innov|brainstorm|ideas?(?!\p{L})|concept(?!ion)|imagine|invent(?!or)|(?:suggest|propose) (?:some|several)|naming`), 0.4, 'creativity'],
+  [w(String.raw`architectur|strateg|roadmap|action plan|specification|specify|modell?ing`), 0.4, 'architecture / strategy'],
   [w(String.raw`careful|premium|pixel[- ]perfect|detailed|in[- ]depth|professional|demanding|outstanding|gorgeous|beautiful|elegant|polished|refined|high[- ]end|stunning|world[- ]class|best possible|the best`), 0.4, 'quality level requested'],
   [w(String.raw`critique|review|proofread|feedback|expert (?:opinion|view)|improve`), 0.3, 'review / improvement'],
 ]
@@ -257,7 +257,7 @@ const OPEN: [RegExp, number, string][] = [
 const STOP = new Set('dans pour avec cette cela ainsi aussi faire fais être elle elles nous vous leur mais donc alors tout tous plus très comme that this with from have what when your will into'.split(' '))
 const words = (s: string) => [...new Set(s.toLowerCase().split(/[^\p{L}\p{N}_]+/u).filter(x => x.length >= 4 && !STOP.has(x)))].slice(0, 16)
 // "Yes", "Yes, M3", "ok go ahead": the user approves what Claude proposed; those few words do not tell the size of the work.
-const AFFIRM = /^(?:ok|okay|go|yes|yep|sure|agreed|continue|(?:that'?s|sounds) good|perfect|top|do it|proceed|lgtm)(?![\p{L}'])/iu
+const AFFIRM = /^(?:ok|okay|go|yes|yep|sure|agreed|continue|(?:that'?s|sounds) good|perfect|do it|proceed|lgtm)(?![\p{L}'])/iu
 
 function heuristic(text: string) {
   const reasons: string[] = []
