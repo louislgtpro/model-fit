@@ -3,14 +3,14 @@ import { expect, mock, test } from 'claude-code/testing'
 
 // What the small model answers for each request the tests send.
 const READINGS: Record<string, object> = {
-  'renomme foo en bar dans utils.ts': { task: 'Rename foo to bar', tags: ['rename', 'variable'], relation: 'new', difficulty: 8, quality: 0, steps: 2, confidence: 0.9 },
+  'rename foo to bar in utils.ts': { task: 'Rename foo to bar', tags: ['rename', 'variable'], relation: 'new', difficulty: 8, quality: 0, steps: 2, confidence: 0.9 },
   'Sigue sin funcionar': { task: 'The rename still fails', tags: ['bug'], relation: 'retry', difficulty: 20, quality: 0, steps: 2, confidence: 0.8 },
   'Diseña la arquitectura completa del nuevo sistema de pagos': { task: 'Design a payment system architecture', tags: ['architecture', 'payments'], relation: 'new', difficulty: 74, quality: 0.6, steps: 12, confidence: 0.8 },
 }
 
 /** The engine beneath the mod: a store in memory, a session on Opus 5.5 · xhigh, a small model that answers from READINGS. */
 function world(on: On, { answers = true } = {}) {
-  const mem: Record<string, unknown> = { past: [], rules: 4 } // the import already done with the current rules
+  const mem: Record<string, unknown> = { past: [], rules: 5 } // the import already done with the current rules
   const seen = { readings: 0, suggested: [] as string[], sent: [] as string[] }
   const clock = mock.clock(on, { now: 1_700_000_000_000 })
   on('store.get', (_, e) => ({ value: mem[e.key] }))
@@ -58,19 +58,19 @@ test('the gate: a request too small for the setting is held before it reaches Cl
   }
 
   // renaming a variable on Opus xhigh: held, with the commands that apply the advice
-  const first = await submit('renomme foo en bar dans utils.ts')
+  const first = await submit('rename foo to bar in utils.ts')
   expect(first.drop).toContain('held this request')
   expect(first.drop).toContain('Haiku · low')
   expect(first.drop).toContain('/model haiku and /effort low')
   expect(seen.sent).toEqual([])
   expect(await band()).toContain('⏸ held · ▼ too high → Haiku · low')
   await clock.advance(200)
-  expect(seen.suggested).toEqual(['renomme foo en bar dans utils.ts']) // back within reach with Tab
+  expect(seen.suggested).toEqual(['rename foo to bar in utils.ts']) // back within reach with Tab
 
   // submitted again unchanged: the person's choice, sent without a second reading
-  expect((await submit('renomme foo en bar dans utils.ts')).text).toBe('renomme foo en bar dans utils.ts')
+  expect((await submit('rename foo to bar in utils.ts')).text).toBe('rename foo to bar in utils.ts')
   expect(seen.readings).toBe(1)
-  await turn('t1', 'renomme foo en bar dans utils.ts')
+  await turn('t1', 'rename foo to bar in utils.ts')
   const history = () => mem.history as { id: string; a?: number; p?: number; f?: number; o: number; t?: string[] }[]
   expect(history()).toEqual([expect.objectContaining({ id: 't1', a: 8, p: 84, f: 0, t: ['rename', 'variable'] })])
 
@@ -93,14 +93,14 @@ test('the gate: a request too small for the setting is held before it reaches Cl
 test('the gate holds only what a person typed', async ($, on) => {
   const { seen } = world(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  const r = (await $.prompt.submit({ text: 'renomme foo en bar dans utils.ts', origin: { kind: 'task-notification' }, wait: false } as never)) as { text?: string }
-  expect(r.text).toBe('renomme foo en bar dans utils.ts')
+  const r = (await $.prompt.submit({ text: 'rename foo to bar in utils.ts', origin: { kind: 'task-notification' }, wait: false } as never)) as { text?: string }
+  expect(r.text).toBe('rename foo to bar in utils.ts')
   expect(seen.readings).toBe(0)
 })
 
 test('without the small model, the local rules judge and the gate still works', async ($, on) => {
   world(on, { answers: false })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  const r = (await $.prompt.submit({ text: 'renomme foo en bar dans utils.ts', origin: { kind: 'composer' }, wait: false } as never)) as { drop?: string }
+  const r = (await $.prompt.submit({ text: 'rename foo to bar in utils.ts', origin: { kind: 'composer' }, wait: false } as never)) as { drop?: string }
   expect(r.drop).toContain('Haiku')
 })

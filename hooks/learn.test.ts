@@ -9,7 +9,7 @@ import { reader, train, wanted } from './learn'
 const user = (text: unknown, extra: object) => JSON.stringify({ type: 'user', isSidechain: false, message: { role: 'user', content: text }, ...extra })
 const said = (id: string, model = 'claude-opus-5-5', extra: object = {}, text = '') =>
   JSON.stringify({ type: 'assistant', isSidechain: false, effort: 'xhigh', message: { model, id, content: text ? [{ type: 'text', text }] : [] }, ...extra })
-const FEATURE = 'Ajoute un export CSV sur la page des factures, avec un test.'
+const FEATURE = 'Add a CSV export on the invoices page, with a test.'
 
 const LINES = [
   user(FEATURE, { turnOrigin: 'human', turnPromptId: 'p1', timestamp: '2026-11-01T10:00:00Z' }),
@@ -22,7 +22,7 @@ const LINES = [
   said('m3'),
   user('<task-notification>done</task-notification>', { turnOrigin: 'task_notification', timestamp: '2026-11-01T10:06:00Z' }),
   said('m4'), // a notification's turn: not part of the user's retry
-  user('Explique ce que fait fit.ts', { turnOrigin: 'human', turnPromptId: 'p3', timestamp: '2026-11-01T10:07:00Z' }),
+  user('Explain what fit.ts does', { turnOrigin: 'human', turnPromptId: 'p3', timestamp: '2026-11-01T10:07:00Z' }),
   said('m5'),
   user('[Request interrupted by user]', {}),
   'not JSON',
@@ -62,9 +62,9 @@ test('replay: a retry in Spanish, read as such, raises the prompt it comes back 
   expect(past[0]).toEqual(expect.objectContaining({ id: 'p1', a: 45, p: 84, f: 1, o: outcome(est.prior, est.d, 84, true), s: 2 }))
 })
 
-test('replay without readings: the French and English patterns stand in for them', async () => {
+test('replay without readings: the English patterns stand in for them', async () => {
   const turns = read()
-  turns[1]!.text = 'toujours pas, même erreur'
+  turns[1]!.text = 'not working, same error'
   const past = train(turns)
   expect(past.length).toBe(1)
   expect(past[0]?.f).toBe(1)

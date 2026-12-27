@@ -24,11 +24,11 @@ test('a batch reply is matched by id; missing or broken items stay empty', async
 
 test('the prompt keeps the start and the end of a long request, and its context', async () => {
   const long = `GOAL ${'x'.repeat(9000)} END`
-  const p = single({ text: long, previous: 'Fais le design', reply: 'Voici trois options : M1, M2, M3.' })
+  const p = single({ text: long, previous: 'Do the design', reply: 'Here are three options: M1, M2, M3.' })
   expect(p).toContain('GOAL')
   expect(p).toContain('END')
   expect(p).toContain('characters cut')
-  expect(p).toContain('<previous_request>\nFais le design')
+  expect(p).toContain('<previous_request>\nDo the design')
   expect(p).toContain('M1, M2, M3')
   expect(p.length).toBeLessThan(7000)
   const b = batch([{ text: 'one' }, { text: 'two' }])

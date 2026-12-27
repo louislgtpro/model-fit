@@ -13,7 +13,7 @@ const last = atom({ plugin: 'model-fit', key: 'last' } as const, null)
 // The mod's store is global: 'past' comes from transcripts before 'since' (the import), 'history' from turns after.
 const HISTORY = 2000 // requests kept in each of the two lists
 const CHUNK = 4 << 20 // the most one file read returns
-const RULES = 4 // bump when the rules change: the import is redone with them
+const RULES = 5 // bump when the rules change: the import is redone with them
 const BATCH = 8 // past requests per reading during the import
 const LABELS = 1500 // most past requests read at one import, newest first
 const READ_MS = 8000 // longest wait for the reading of a request before the local rules take over

@@ -79,7 +79,7 @@ The request is never truncated in the middle. A very long one keeps its start an
 
 ### 2. Local rules
 
-Rules on the text (French and English) give a second opinion and the fallback. They look at:
+Rules on the text (English) give a second opinion and the fallback. They look at:
 
 - what the request asks for: building, refactoring, debugging, security, performance, a broad scope, a request for rigour;
 - its shape: lists, cited files, pasted code, length.
@@ -164,6 +164,7 @@ Costs follow API list prices: output at 5× input, cache reads as in the table, 
 
 ## Known limits
 
+- **The local rules read English only.** Requests in any language are understood by the small model. When it is unavailable, a request in another language is judged on its shape alone (length, lists, files, pasted code), and failures or complaints in it are not detected.
 - **Savings are approximate.** Your subscription does not necessarily count usage in proportion to API prices, so the percentage of savings is an order of magnitude.
 - **Failures are detected from your next message.** A failure counts only if that message comes back to the turn. A follow-up can also come from a misunderstood request, which is why the calibration allows for retries unrelated to power.
 - **Quality demand is inferred, not measured:** nothing compares the answers of two models. Always using the strongest model raises the demand learned for open-ended tasks.
