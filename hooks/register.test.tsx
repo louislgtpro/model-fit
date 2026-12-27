@@ -10,7 +10,7 @@ const READINGS: Record<string, object> = {
 
 /** The engine beneath the mod: a store in memory, a session on Opus 5.5 · xhigh, a small model that answers from READINGS. */
 function world(on: On, { answers = true } = {}) {
-  const mem: Record<string, unknown> = { past: [], rules: 5 } // the import already done with the current rules
+  const mem: Record<string, unknown> = { past: [], rules: 6 } // the import already done with the current rules
   const seen = { readings: 0, suggested: [] as string[], sent: [] as string[] }
   const clock = mock.clock(on, { now: 1_700_000_000_000 })
   on('store.get', (_, e) => ({ value: mem[e.key] }))

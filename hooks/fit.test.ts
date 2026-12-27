@@ -3,12 +3,17 @@ import { expect, test } from 'claude-code/testing'
 import type { Reading, Sample } from '../types'
 import { NEUTRAL, amendOf, calibrate, decide, estimate, isRetry, isThin, lagOf, needed, outcome, powerOf, prevOf, sampleOf, taste, turnCost, upgrade } from './fit'
 
-// The local rules, the fallback, read English only; other languages go through the reading (Spanish below).
+// The local rules, the fallback, read French and English; other languages go through the reading (Spanish below).
 const BIG = `Create a mode that analyzes, before each request, whether the model and effort are consistent.
 - compute a difficulty from the history of my other projects
 - compare with the cheapest model that is enough
 - also show a warning when my limits drain too fast
 I want the highest possible reliability, in all the plugin files (register.tsx, fit.ts).`
+const GROS = `Crée un mode qui analyse avant chaque demande si le modèle et l'effort sont cohérents.
+- calcule une difficulté à partir de l'historique de mes autres projets
+- compare avec le modèle le moins cher qui suffit
+- affiche aussi un avertissement quand mes limites partent trop vite
+Je veux la plus grande fiabilité possible, dans tous les fichiers du plugin (register.tsx, fit.ts).`
 
 const reading = (d: number, more: Partial<Reading> = {}): Reading => ({ d, q: 0, v: 3, r: 'new', c: 0.8, t: [], ...more })
 const sure = (d: number, q = 0) => ({ d, q, sd: 0, steps: 1 })
@@ -21,6 +26,11 @@ test('local rules: a micro-edit is very simple, a large build is complex', async
   expect(d).toBeLessThan(80)
   expect(estimate('Do a complete security audit: SQL injection, auth, race conditions.', null, [], null).d).toBeGreaterThan(45)
   expect(estimate('rename foo to bar in utils.ts', null, [], null).d).toBeLessThan(15)
+  // the same in French
+  expect(estimate('renomme foo en bar dans utils.ts', null, [], null).d).toBeLessThan(15)
+  expect(estimate('Pourquoi ce test échoue ?', null, [], null).d).toBeGreaterThan(25)
+  expect(estimate(GROS, null, [], null).d).toBeGreaterThan(50)
+  expect(estimate('Fais un audit de sécurité complet: injection SQL, auth, race conditions.', null, [], null).d).toBeGreaterThan(45)
 })
 
 test('with a reading, the reading leads and the rules count for 15 %, whatever the language', async () => {
@@ -135,6 +145,8 @@ test('quality demand raises the targeted setting for an open-ended task, not for
   // the rules (fallback) separate open-ended from closed tasks too
   expect(estimate('Design the home page of the site, polished and premium', null, [], null).q).toBeGreaterThan(0.9)
   expect(estimate('Fix the total on the monthly invoice', null, [], null).q).toBe(0)
+  expect(estimate("Fais le design de la page d'accueil du site, soigné et premium", null, [], null).q).toBeGreaterThan(0.9)
+  expect(estimate('Corrige le calcul du total dans la facture mensuelle', null, [], null).q).toBe(0)
 })
 
 const passed = (a: number, p: number, f: 0 | 1 = 0): Sample => ({ w: [], h: a, a, p, f, o: a, s: 3 })
@@ -175,10 +187,14 @@ test('a retry or a complaint continues the previous turn, in any language, and i
   expect(estimate('Sigue sin funcionar', reading(30, { r: 'retry', t: ['bug', 'debug'] }), [], null).tags.length).toBe(2)
 })
 
-test('without a reading, English patterns stand in for it', async () => {
+test('without a reading, French and English patterns stand in for it', async () => {
   for (const t of ['not working, same error', 'I have an error in Xcode: Cannot find X in scope', 'Try again', 'still broken']) expect(isRetry(t)).toBe(true)
   for (const t of ['No thanks', 'Yes, commit and push', BIG]) expect(isRetry(t)).toBe(false)
   for (const t of ['too basic, go further', 'too generic, more polish']) expect(isThin(t)).toBe(true)
+  for (const t of ['toujours pas, même erreur', "J'ai une erreur sur Xcode : Cannot find X in scope", 'Réessayez']) expect(isRetry(t)).toBe(true)
+  for (const t of ['Non merci', 'Oui, valide et pousse', GROS]) expect(isRetry(t)).toBe(false)
+  expect(isThin('trop basique, va plus loin')).toBe(true)
+  for (const t of ['Oui, M3', 'Top, merci']) expect(estimate(t, null, [], { d: 70, fail: 90, q: 0.6, rich: 1 }).d).toBe(56)
   // ordinary requests that look like an approval or an open-ended task
   expect(estimate('Top bar is misaligned', null, [], { d: 70, fail: 90, q: 0.6, rich: 1 }).words).not.toEqual([])
   for (const t of ['Update requirements.txt', 'Fix the inventory page']) expect(estimate(t, null, [], null).q).toBe(0)

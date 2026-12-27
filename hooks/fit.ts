@@ -1,6 +1,6 @@
 // Pure logic of model-fit: what a request needs (difficulty, quality demand, volume), how likely each setting
 // (model × effort) is to meet it, what each would cost, and the verdict. Three sources of evidence: a small model's
-// reading of the request (any language), local rules on English text (a fallback and a second opinion), and the user's history,
+// reading of the request (any language), local rules on French and English text (a fallback and a second opinion), and the user's history,
 // through a calibration learned from outcomes and through similar past requests.
 import type { Effort, Reading, Relation, Sample, Tier } from '../types'
 
@@ -210,54 +210,53 @@ export function taste(open: boolean, q: number, d: number, power: number, thin: 
 }
 
 // The message says the previous result lacks quality without being wrong. Read from the start of the text only.
-// These patterns (English only) stand in for the reading when the small model is unavailable.
-const THIN = /(?<!\p{L})(?:too (?:basic|generic|simple|simplistic|shallow|plain|bland|flat|thin|short|superficial|ordinary|classic)|not (?:detailed|polished|good|thorough|professional|original|developed|ambitious|complete|precise|deep) enough|lacks? (?:detail|depth|polish|care|originality|thought|ambition|precision)|(?:much |a lot |still |even )?more (?:detail|depth|polish|refined|ambitious|thorough|developed|original|premium|complete)|go (?:much |even )?further|do better|could be (?:much )?better|sloppy|amateur|not (?:very |really )?(?:beautiful|pretty|nice|great|convincing|up to par)|not good at all|ugly|disappoint)/iu
+// These patterns (French and English only) stand in for the reading when the small model is unavailable.
+const THIN = /(?<!\p{L})(?:trop (?:basique|simple|simpliste|g[eé]n[eé]rique|fade|plat|l[eé]ger|court|superficiel|banal|classique)|pas assez (?:d[eé]taill|pouss|soign|abouti|travaill|pro(?!\p{L})|original|d[eé]velopp|approfondi|ambitieu|complet|pr[eé]cis)|manque (?:de |d')(?:d[eé]tails?|profondeur|finition|soin|originalit[eé]|r[eé]flexion|ambition|pr[eé]cision)|(?:beaucoup |bien |encore )?plus (?:d[eé]taill|pouss|soign|abouti|travaill|approfondi|d[eé]velopp|ambitieu|original|premium|complet)|(?:va|aller|allez) (?:beaucoup |encore )?plus loin|peu[xt] mieux faire|b[aâ]cl|amateur|pas (?:tr[eè]s |vraiment )?(?:beau|belle|joli|terrible|convaincant|[aà] la hauteur)|moche|[çc]a (?:ne )?va pas du tout|d[eé]cevant|d[eé][çc]u|too (?:basic|generic|simple|simplistic|shallow|plain|bland|flat|thin|short|superficial|ordinary|classic)|not (?:detailed|polished|good|thorough|professional|original|developed|ambitious|complete|precise|deep) enough|lacks? (?:detail|depth|polish|care|originality|thought|ambition|precision)|(?:much |a lot |still |even )?more (?:detail|depth|polish|refined|ambitious|thorough|developed|original|premium|complete)|go (?:much |even )?further|do better|could be (?:much )?better|sloppy|not (?:very |really )?(?:beautiful|pretty|nice|great|convincing|up to par)|not good at all|ugly|disappoint)/iu
 export const isThin = (text: string) => THIN.test(text.trim().slice(0, 200))
 
 // The message comes back to the previous one because it failed. Read from the start of the text only.
-const RETRY = /^(?:no|nope)(?!\p{L})(?![\s,!.]*(?:thanks|problem|worries|need|it'?s (?:fine|ok|good)))|(?<!\p{L})(?:still (?:not|broken|wrong|failing|the same)|(?:broken|wrong) again|same (?:error|issue|problem|bug)|you (?:broke|forgot)|you(?:'re| are) wrong|(?:that|this)(?:'?s| is) (?:wrong|worse|broken|not it)|not what i|(?:it|this) (?:still )?(?:doesn'?t|does not) work|i (?:have|get|got) (?:an |some |another |still an )?errors?|there(?:'s| is| are) (?:still )?(?:a |an |some )(?:bugs?|errors?|problems?)|(?:still )?(?:doesn'?t|does not|won'?t) compile|build (?:failed|fails)|try again)/iu
+const RETRY = /^(?:non|no|nope)(?!\p{L})(?![\s,!.]*(?:merci|thanks|problem|worries|need|it'?s (?:fine|ok|good)|c'est bon|rien))|(?<!\p{L})(?:toujours pas|encore (?:une erreur|cass|faux|le m[eê]me|la m[eê]me)|m[eê]me (?:erreur|probl[eè]me|bug)|c'est (?:faux|pire|cass|pas [çc]a)|ce n'est pas (?:[çc]a|ce que)|pas ce que je|tu (?:as|t'es) (?:cass|oubli|tromp)|t'as (?:cass|oubli)|[çc]a (?:ne )?(?:marche|fonctionne) (?:toujours )?pas|j'ai (?:une|des|encore une) erreurs?|il y a (?:encore )?(?:un|une|des) (?:bug|erreur|probl[eè]me)|r[eé]essa(?:ie|yez|yer)|(?:ne )?compile (?:toujours |plus )?pas|still (?:not|broken|wrong|failing|the same)|(?:broken|wrong) again|same (?:error|issue|problem|bug)|you (?:broke|forgot)|you(?:'re| are) wrong|(?:that|this)(?:'?s| is) (?:wrong|worse|broken|not it)|not what i|(?:it|this) (?:still )?(?:doesn'?t|does not) work|i (?:have|get|got) (?:an |some |another |still an )?errors?|there(?:'s| is| are) (?:still )?(?:a |an |some )(?:bugs?|errors?|problems?)|(?:still )?(?:doesn'?t|does not|won'?t) compile|build (?:failed|fails)|try again)/iu
 export const isRetry = (text: string) => RETRY.test(text.trim().slice(0, 160))
 
 /** Samples from before 0.2: `o` was 100·(1 − e^(−requests/18)), so volume. `s` is restored and `o` becomes neutral. */
 export const upgrade = (x: Omit<Sample, 's'> & { s?: number }): Sample =>
   x.s != null ? { ...x, s: x.s } : { ...x, o: x.h, s: Math.round(-18 * Math.log(1 - Math.min(x.o, 99) / 100)) }
 
-// (?<!\p{L}) instead of \b, which sees accented letters in a request as word breaks.
+// (?<!\p{L}) instead of \b, which does not treat é as a letter.
 const w = (src: string) => new RegExp(`(?<!\\p{L})(?:${src})`, 'giu')
 
 // [pattern, points, label]. Positive and negative signals often overlap: positive ones are squashed by an exponential.
 const SIGNALS: [RegExp, number, string][] = [
-  [w(String.raw`implement|create|creation|build|develop(?!er|ment)|from scratch|new (?:feature|app|application|mode|plugin|system)`), 14, 'building'],
-  [w(String.raw`add(?:ing)?(?!\p{L})`), 10, 'feature addition'],
-  [w(String.raw`refactor|migrat|rewrite|restructur|architectur|design`), 16, 'refactoring / architecture'],
-  [w(String.raw`audit|security|vulnerab|race condition|concurren|deadlock|memory leak|injection|authenti`), 18, 'security / concurrency'],
-  [w(String.raw`optimi[sz]|performance|profil|benchmark|latency`), 8, 'performance'],
-  [w(String.raw`bug|error|exception|crash|stack ?trace|doesn'?t work|not working|fail|regression|why`), 12, 'debugging'],
-  [w(String.raw`complet|exhaustive|thorough|comprehensive|end[- ]to[- ]end`), 8, 'thoroughness'],
-  [w(String.raw`each|every|everywhere|all (?:the )?(?:files|tests|modules|callers|projects)|across|entire|whole`), 8, 'broad scope'],
-  [w(String.raw`tests?(?!\p{L})|coverage`), 4, 'tests'],
-  [w(String.raw`analy[sz]|compar|evaluat|research|investigat|diagnos|calculat|algorithm|strateg|optimal`), 8, 'analysis'],
-  [w(String.raw`ultrathink|think (?:hard|deep|carefully)|in depth|rigorous|careful|reliab`), 10, 'rigour requested'],
-  [w(String.raw`rename|renaming|typo|spelling|translate|reformat|indent|lint(?!\p{L})|missing import|commit message`), -16, 'micro-edit'],
-  [w(String.raw`explain|what(?:'s| is)|summari[sz]e|show me|list (?:the|all)|how (?:many|much)|where is`), -10, 'reading / question'],
-  [w(String.raw`quick|just|simply|simple(?!\p{L})|small(?!\p{L})|minor`), -8, 'light request'],
+  [w(String.raw`impl[eé]ment|cr[eé]e[rsz]?(?!\p{L})|cr[eé]ation|create|construi|build|d[eé]velopp(?:e|es|er|ez)(?!\p{L})|develop(?!er|ment)|from scratch|de z[eé]ro|nouvelle?s? (?:feature|fonctionnalit[eé]|app|application|mode|plugin|syst[eè]me)|new (?:feature|app|application|mode|plugin|system)`), 14, 'building'],
+  [w(String.raw`ajout|add(?:ing)?(?!\p{L})|support(?:e|er) `), 10, 'feature addition'],
+  [w(String.raw`refactor|migr(?:e|er|ation|at)|r[eé][eé]cri|rewrite|restructur|architectur|conce(?:voir|vez|ption)|design`), 16, 'refactoring / architecture'],
+  [w(String.raw`audit|s[eé]curit|security|vuln[eé]rab|race condition|concurren|deadlock|fuite m[eé]moire|memory leak|injection|authenti`), 18, 'security / concurrency'],
+  [w(String.raw`optimi[sz]|performance|profil|benchmark|latence|latency`), 8, 'performance'],
+  [w(String.raw`bug|erreur|error|exception|crash|stack ?trace|ne (?:marche|fonctionne) pas|doesn'?t work|not working|fail|[eé]choue|[eé]chec|r[eé]gression|pourquoi|why`), 12, 'debugging'],
+  [w(String.raw`compl[eè]t|exhaustif|exhaustive|thorough|comprehensive|end[- ]to[- ]end|de bout en bout`), 8, 'thoroughness'],
+  [w(String.raw`tous les|toutes les|tout le (?:module|projet|code|repo|backend|frontend|syst[eè]me)|toute l'(?:app|application|architecture|base)|partout|chaque|each|every|everywhere|all (?:the )?(?:files|tests|modules|callers|projects)|across|l'ensemble|entire|whole`), 8, 'broad scope'],
+  [w(String.raw`tests?(?!\p{L})|couverture|coverage`), 4, 'tests'],
+  [w(String.raw`analys|analyz|compar|[eé]valu|recherch|research|investigat|diagnos|calcul|algorithm|strat[eé]g|optimal`), 8, 'analysis'],
+  [w(String.raw`ultrathink|r[eé]fl[eé]chis|think (?:hard|deep|carefully)|en profondeur|in depth|rigoureu|rigorous|soigneu|careful|fiabilit|reliab`), 10, 'rigour requested'],
+  [w(String.raw`renomm|rename|renaming|typo|faute|spelling|traduis|translate|reformat|indent|lint(?!\p{L})|import manquant|missing import|commit message|message de commit`), -16, 'micro-edit'],
+  [w(String.raw`explique|explain|c'est quoi|what(?:'s| is)|qu'est-ce|r[eé]sume|summari[sz]e|montre|show me|affiche|liste(?!\p{L})|list (?:the|all)|combien|how (?:many|much)|o[uù] (?:est|se trouve)|where is`), -10, 'reading / question'],
+  [w(String.raw`juste|simplement|rapidement|quick|just|simply|simple(?!\p{L})|petit|small(?!\p{L})|minor|mineur`), -8, 'light request'],
 ]
 
 // Open-ended tasks: [pattern, share of quality demand, label]. Shares add up, to at most 1.
 const OPEN: [RegExp, number, string][] = [
-  [w(String.raw`design|mock-?up|interface|ui(?!\p{L})|ux(?!\p{L})|landing|home ?page|visual|graphic|animation|typograph|palette|colou?rs?(?!\p{L})|branding|logo|icons?(?!\p{L})|illustration|layout|theme|aesthetic`), 0.6, 'design / interface'],
-  [w(String.raw`draft (?:a|an|the|me)|write (?:a|an|the|me)|writing|article|copywriting|storytelling|slogan|pitch|speech|newsletter|presentation|documentation|readme`), 0.45, 'writing'],
-  [w(String.raw`creati|original|innov|brainstorm|ideas?(?!\p{L})|concept(?!ion)|imagine|invent(?!or)|(?:suggest|propose) (?:some|several)|naming`), 0.4, 'creativity'],
-  [w(String.raw`architectur|strateg|roadmap|action plan|specification|specify|modell?ing`), 0.4, 'architecture / strategy'],
-  [w(String.raw`careful|premium|pixel[- ]perfect|detailed|in[- ]depth|professional|demanding|outstanding|gorgeous|beautiful|elegant|polished|refined|high[- ]end|stunning|world[- ]class|best possible|the best`), 0.4, 'quality level requested'],
-  [w(String.raw`critique|review|proofread|feedback|expert (?:opinion|view)|improve`), 0.3, 'review / improvement'],
+  [w(String.raw`design|maquette|mock-?up|interface|ui(?!\p{L})|ux(?!\p{L})|landing|page d'accueil|home ?page|visuel|visual|graphi|animation|typograph|palette|couleurs?(?!\p{L})|colou?rs?(?!\p{L})|branding|logo|ic[oô]nes?(?!\p{L})|icons?(?!\p{L})|illustration|mise en page|layout|th[eè]me|theme|esth[eé]ti|aesthetic|identit[eé] visuelle`), 0.6, 'design / interface'],
+  [w(String.raw`r[eé]dig|r[eé]daction|[eé]cris (?:un|une|le|la|des|moi)|draft (?:a|an|the|me)|write (?:a|an|the|me)|writing|article|copywriting|storytelling|slogan|pitch|discours|speech|newsletter|pr[eé]sentation|documentation|readme`), 0.45, 'writing'],
+  [w(String.raw`cr[eé]ati|original|innov|brainstorm|id[eé]es?(?!\p{L})|concept(?!ion)|imagine|invent(?!or)|propose(?:[- ]moi)? (?:des|plusieurs)|(?:suggest|propose) (?:some|several)|naming`), 0.4, 'creativity'],
+  [w(String.raw`architectur|strat[eé]g|roadmap|feuille de route|plan d'action|action plan|conce(?:voir|vez|ption)|cahier des charges|sp[eé]cifications?|sp[eé]cifi(?:er|ez|e(?!\p{L}))|specify|mod[eé]lis|modell?ing`), 0.4, 'architecture / strategy'],
+  [w(String.raw`soign|careful|premium|haut de gamme|pixel[- ]perfect|d[eé]taill|detailed|pouss[eé]|approfondi|in[- ]depth|niveau pro|professionn?[ea]l|exigean|demanding|exceptionnel|outstanding|magnifique|gorgeous|beau(?!\p{L})|belle(?!\p{L})|beautiful|[eé]l[eé]gan|polished|refined|high[- ]end|stunning|world[- ]class|best possible|le meilleur|la meilleure|the best`), 0.4, 'quality level requested'],
+  [w(String.raw`critique|review|relis|relecture|proofread|avis (?:sur|d'expert)|expert (?:opinion|view)|feedback|am[eé]liore|improve`), 0.3, 'review / improvement'],
 ]
 
-// French stop words stay: a request's own keywords are compared with past ones, whatever language they are in.
 const STOP = new Set('dans pour avec cette cela ainsi aussi faire fais être elle elles nous vous leur mais donc alors tout tous plus très comme that this with from have what when your will into'.split(' '))
 const words = (s: string) => [...new Set(s.toLowerCase().split(/[^\p{L}\p{N}_]+/u).filter(x => x.length >= 4 && !STOP.has(x)))].slice(0, 16)
-// "Yes", "Yes, M3", "ok go ahead": the user approves what Claude proposed; those few words do not tell the size of the work.
-const AFFIRM = /^(?:ok|okay|go|yes|yep|sure|agreed|continue|(?:that'?s|sounds) good|perfect|do it|proceed|lgtm)(?![\p{L}'])/iu
+// "Oui", "Yes, M3", "ok go ahead": the user approves what Claude proposed; those few words do not tell the size of the work.
+const AFFIRM = /^(?:oui|ok|okay|go|yes|yep|sure|agreed|d'accord|vas-y|vas y|fais[- ]le(?=\s*(?:[,!.]|$))|continue|(?:that'?s|sounds) good|c'est bon|parfait|perfect|top(?=\s*(?:[,!.]|$))|do it|proceed|lgtm)(?![\p{L}'])/iu
 
 function heuristic(text: string) {
   const reasons: string[] = []

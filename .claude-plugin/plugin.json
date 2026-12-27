@@ -1,6 +1,6 @@
 {
   "name": "model-fit",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "Reads each prompt with a small model before it is sent, in any language, and holds it when the selected model and effort do not fit: too high for your usage limits, too low, or a less polished result. Learns from all your past sessions.",
   "author": {
     "name": "Louis"

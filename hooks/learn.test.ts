@@ -62,9 +62,9 @@ test('replay: a retry in Spanish, read as such, raises the prompt it comes back 
   expect(past[0]).toEqual(expect.objectContaining({ id: 'p1', a: 45, p: 84, f: 1, o: outcome(est.prior, est.d, 84, true), s: 2 }))
 })
 
-test('replay without readings: the English patterns stand in for them', async () => {
+test('replay without readings: the French and English patterns stand in for them', async () => {
   const turns = read()
-  turns[1]!.text = 'not working, same error'
+  turns[1]!.text = 'toujours pas, même erreur'
   const past = train(turns)
   expect(past.length).toBe(1)
   expect(past[0]?.f).toBe(1)

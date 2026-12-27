@@ -79,7 +79,7 @@ The request is never truncated in the middle. A very long one keeps its start an
 
 ### 2. Local rules
 
-Rules on the text (English) give a second opinion and the fallback. They look at:
+Rules on the text (French and English) give a second opinion and the fallback. They look at:
 
 - what the request asks for: building, refactoring, debugging, security, performance, a broad scope, a request for rigour;
 - its shape: lists, cited files, pasted code, length.
@@ -164,7 +164,7 @@ Costs follow API list prices: output at 5× input, cache reads as in the table, 
 
 ## Known limits
 
-- **The local rules read English only.** The small model understands requests in any language, but the rules still count for part of every verdict: about 15 % of the difficulty and 30 % of the quality demand. In another language that share mostly stays silent, so an open-ended request is rated a little lower. When the small model is unavailable, such a request is judged on its shape alone (length, lists, files, pasted code), and failures or complaints in it are not detected.
+- **The local rules read French and English only.** The small model understands requests in any language, but the rules still count for part of every verdict: about 15 % of the difficulty and 30 % of the quality demand. In another language that share mostly stays silent, so an open-ended request is rated a little lower. When the small model is unavailable, such a request is judged on its shape alone (length, lists, files, pasted code), and failures or complaints in it are not detected.
 - **Savings are approximate.** Your subscription does not necessarily count usage in proportion to API prices, so the percentage of savings is an order of magnitude.
 - **Failures are detected from your next message.** A failure counts only if that message comes back to the turn. A follow-up can also come from a misunderstood request, which is why the calibration allows for retries unrelated to power.
 - **Quality demand is inferred, not measured:** nothing compares the answers of two models. Always using the strongest model raises the demand learned for open-ended tasks.
