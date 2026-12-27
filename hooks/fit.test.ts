@@ -145,6 +145,10 @@ test('quality demand raises the targeted setting for an open-ended task, not for
   // the rules (fallback) separate open-ended from closed tasks too
   expect(estimate('Design the home page of the site, polished and premium', null, [], null).q).toBeGreaterThan(0.9)
   expect(estimate('Fix the total on the monthly invoice', null, [], null).q).toBe(0)
+  expect(estimate('Give me ideas for the launch', null, [], null).q).toBeGreaterThan(0)
+  // "resume" is an English verb, "résume" a French request for a summary
+  expect(estimate('Resume the migration', null, [], null).d).toBeGreaterThan(estimate('Résume la migration', null, [], null).d)
+  expect(isRetry('Non-blocking writes are needed')).toBe(false)
   expect(estimate("Fais le design de la page d'accueil du site, soigné et premium", null, [], null).q).toBeGreaterThan(0.9)
   expect(estimate('Corrige le calcul du total dans la facture mensuelle', null, [], null).q).toBe(0)
 })
