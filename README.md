@@ -57,8 +57,6 @@ claude plugin install model-fit --marketplace louislgtpro/model-fit
 
 In the desktop app, where `/plugin` does not work: click + next to the input field, then Plugins, then Add marketplace with `louislgtpro/model-fit`, then Add plugin.
 
-While the repository is private, installation only works for people who have access to the repository on GitHub and whose machine already has git credentials for github.com (an SSH key, or `gh auth login` followed by `gh auth setup-git`). Installation never asks for them.
-
 ## How it decides
 
 The mod combines three sources: a small model that understands the request, local rules, and your own history.
@@ -186,7 +184,7 @@ claude plugin test .
 - `types/index.d.ts`: shared types and the mod's state contract.
 - `hooks/*.test.ts(x)`: tests for the parsing, the calculation, the import, and the gate (a held request, a retry in Spanish, the fallback without the small model).
 
-Tested with Claude Code 2.1.330.
+Tested with Claude Code 2.1.337.
 
 ## License
 
